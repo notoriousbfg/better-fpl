@@ -19,10 +19,6 @@ import (
 	"better-fpl/internal/fpl"
 )
 
-// MinSeason is the earliest season included in training data. The FPL API
-// only exposes expected_goals / expected_assists from 2023/24 onwards.
-const MinSeason = "2023/24"
-
 // CurrentSeasonLabel is used for rows from the live season (the API's
 // element-summary "history" block has no season field).
 //

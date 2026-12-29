@@ -42,9 +42,12 @@ Per player-match the model sees 27 features built only from data available
 - season-to-date: apps, minutes, and per-90 rates for goals, assists, xG, xA,
   points, BPS
 
-Training data covers every player-match from the 2023/24 season onwards (the
-first season the API exposes xG/xA), ~50k rows. Missing values are native to
-both models (NaN) — e.g. FDR is unknown for past seasons.
+Training data is every completed player-match of the live season: the FPL
+API exposes match-level rows only for the current season (its
+`history_past` block holds per-season aggregates), so the dataset starts at
+~11k rows and grows by ~600 rows per gameweek — retraining on the daily cron
+keeps it fresh. Missing values are native to both models (NaN) — e.g. rolling
+stats for players who haven't featured yet.
 
 The site shows predicted points per model, the 50/50 ensemble blend, and
 **expected points** (blend × chance of playing), with search, position/sort
