@@ -92,6 +92,12 @@ Or run the whole thing (after training once): `make pipeline`.
 - Predictions are point estimates with a holdout MAE of roughly a couple of
   points per player-match; individual gameweeks are noisy. Treat rankings as
   a signal, not gospel.
+- The target is the earliest unfinished gameweek with a future deadline.
+  Fixtures not marked finished are excluded from training and rolling features;
+  the site displays any skipped gameweeks rather than treating them as played.
+- Availability probabilities are used only for the API's current/next rounds.
+  For later targets, expected points fall back to FPL player status and the site
+  displays a warning instead of reusing another round's probability.
 - Blank gameweeks: players with no fixture get NaN context features and are
   flagged on the site. Double gameweeks are flagged (2x) but predicted for a
   single fixture in v1.

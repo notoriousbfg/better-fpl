@@ -26,7 +26,7 @@ const COLUMN_HELP = {
   xgb: "Points predicted by the XGBoost model for the next fixture.",
   lgb: "Points predicted by the LightGBM model for the next fixture.",
   predicted: "The ensemble prediction: the simple average of the XGBoost and LightGBM predictions.",
-  expected: "Predicted points multiplied by the player's chance of playing, floored at zero. This drives the default ranking; players below 100% availability are faded.",
+  expected: "Predicted points multiplied by the player's chance of playing, floored at zero. This drives the default ranking; players below 100% availability are faded. If no probability is published for the target round, availability falls back to FPL player status.",
 };
 
 let DATA = null;
@@ -90,6 +90,20 @@ function deadlineCountdown(deadline) {
   const h = Math.floor((diff % 86400000) / 3600000);
   const m = Math.floor((diff % 3600000) / 60000);
   return d > 0 ? `${d}d ${h}h to deadline` : `${h}h ${m}m to deadline`;
+}
+
+function dataWarnings(gw) {
+  const excluded = gw.excluded_gameweeks || [];
+  const warnings = [];
+  if (excluded.length > 0) {
+    const label = excluded.map((id) => `GW${id}`).join(", ");
+    warnings.push(`Form data is complete through ${gw.data_through_name || "the last completed gameweek"}. ${label} ${excluded.length === 1 ? "is" : "are"} unfinished and excluded from training and rolling features.`);
+  }
+  if (gw.availability_through_id > 0 && gw.id > gw.availability_through_id) {
+    warnings.push(`Availability probabilities are published only through GW${gw.availability_through_id}; expected points for this target use FPL player status.`);
+  }
+  if (warnings.length === 0) return "";
+  return `<div class="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-300">${warnings.map((warning) => `<p>${esc(warning)}</p>`).join("")}</div>`;
 }
 
 function posBadge(pos) {
@@ -169,6 +183,7 @@ function render() {
         ${metricBadge("lightgbm MAE", model.lgb, "mae")}
         ${model.n_rows ? `<span class="px-2.5 py-1 rounded-md bg-panel border border-edge text-xs text-slate-400">trained on <span class="text-slate-200 font-semibold">${model.n_rows.toLocaleString()}</span> player-matches</span>` : ""}
       </div>
+      ${dataWarnings(gw)}
     </header>
 
     <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-6">

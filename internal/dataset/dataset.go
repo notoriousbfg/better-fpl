@@ -157,9 +157,13 @@ type PredictPlayer struct {
 
 // Gameweek is the target gameweek for predictions.
 type Gameweek struct {
-	ID       int    `json:"id"`
-	Name     string `json:"name"`
-	Deadline string `json:"deadline"`
+	ID                    int    `json:"id"`
+	Name                  string `json:"name"`
+	Deadline              string `json:"deadline"`
+	DataThroughID         int    `json:"data_through_id"`
+	DataThroughName       string `json:"data_through_name"`
+	ExcludedGameweeks     []int  `json:"excluded_gameweeks,omitempty"`
+	AvailabilityThroughID int    `json:"availability_through_id"`
 }
 
 // PredictInput is written to data/predict.json and consumed by the predict step.
@@ -183,10 +187,11 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 		posByID[pt.ID] = pt
 	}
 
-	gw := targetGameweek(bs.Events)
+	gw := targetGameweek(bs.Events, time.Now().UTC())
 	if gw == nil {
-		return nil, fmt.Errorf("could not determine target gameweek from events")
+		return nil, fmt.Errorf("no upcoming gameweek with a future deadline")
 	}
+	currentID := currentGameweekID(bs.Events)
 	timelines := buildTeamTimelines(bs, fixtures, summaries)
 	historicalSeasons, err := historical.Load(dataDir)
 	if err != nil {
@@ -198,11 +203,26 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 		rows = append(rows, buildHistoricalTrainRows(season)...)
 	}
 
+	dataThroughID := 0
+	dataThroughName := ""
+	if last := lastCompletedGameweek(bs.Events); last != nil {
+		dataThroughID = last.ID
+		dataThroughName = last.Name
+	}
+	availabilityThroughID := 0
+	if currentID > 0 {
+		availabilityThroughID = currentID + 1
+	}
+
 	predict := &PredictInput{
 		Gameweek: Gameweek{
-			ID:       gw.ID,
-			Name:     gw.Name,
-			Deadline: gw.DeadlineTime.Format("2006-01-02T15:04:05Z"),
+			ID:                    gw.ID,
+			Name:                  gw.Name,
+			Deadline:              gw.DeadlineTime.Format("2006-01-02T15:04:05Z"),
+			DataThroughID:         dataThroughID,
+			DataThroughName:       dataThroughName,
+			ExcludedGameweeks:     excludedGameweeks(bs.Events, dataThroughID, gw.ID),
+			AvailabilityThroughID: availabilityThroughID,
 		},
 	}
 
@@ -211,7 +231,7 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 		if !ok {
 			continue
 		}
-		matches := orderedMatches(s)
+		matches := completedMatches(orderedMatches(s), fixtureByID)
 
 		// Training rows: one per completed match, features computed strictly
 		// from data available before that match.
@@ -257,7 +277,7 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 				Ownership:         el.SelectedByPercent.Float64(),
 				Status:            el.Status,
 				News:              el.News,
-				ChanceOfPlaying:   el.ChanceOfPlayingNextRound,
+				ChanceOfPlaying:   chanceOfPlayingForGameweek(el, currentID, gw.ID),
 				TotalPointsSeason: el.TotalPoints,
 			},
 			Fixture:  fi,
@@ -299,23 +319,82 @@ func seasonMatches(matches []fpl.MatchRow) []fpl.MatchRow {
 	return matches
 }
 
-func targetGameweek(events []fpl.Event) *fpl.Event {
-	for i := range events {
-		if events[i].IsNext {
-			return &events[i]
-		}
-	}
-	for i := range events {
-		if events[i].IsCurrent && !events[i].Finished {
-			return &events[i]
-		}
-	}
-	for i := range events {
-		if !events[i].Finished {
-			return &events[i]
+// targetGameweek returns the earliest unfinished event whose deadline is
+// still in the future. A past-deadline event is skipped even when its matches
+// have not finished, since the site is intended for pre-deadline decisions.
+func targetGameweek(events []fpl.Event, now time.Time) *fpl.Event {
+	ordered := append([]fpl.Event(nil), events...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
+	for i := range ordered {
+		if !ordered[i].Finished && ordered[i].DeadlineTime.After(now) {
+			return &ordered[i]
 		}
 	}
 	return nil
+}
+
+// currentGameweekID identifies the API event used for its this/next
+// availability probability fields.
+func currentGameweekID(events []fpl.Event) int {
+	id := 0
+	for _, event := range events {
+		if event.IsCurrent && event.ID > id {
+			id = event.ID
+		}
+	}
+	return id
+}
+
+func lastCompletedGameweek(events []fpl.Event) *fpl.Event {
+	var latest *fpl.Event
+	for i := range events {
+		if events[i].Finished && (latest == nil || events[i].ID > latest.ID) {
+			latest = &events[i]
+		}
+	}
+	return latest
+}
+
+// excludedGameweeks lists unfinished events between the last completed
+// gameweek and the prediction target, for display as a data-freshness warning.
+func excludedGameweeks(events []fpl.Event, throughID, targetID int) []int {
+	var excluded []int
+	for _, event := range events {
+		if !event.Finished && event.ID > throughID && event.ID < targetID {
+			excluded = append(excluded, event.ID)
+		}
+	}
+	sort.Ints(excluded)
+	return excluded
+}
+
+// completedMatches excludes unfinished and unknown fixtures from both training
+// rows and prediction form, preventing unplayed matches becoming zero rows.
+func completedMatches(matches []fpl.MatchRow, fixtures map[int]fpl.Fixture) []fpl.MatchRow {
+	completed := make([]fpl.MatchRow, 0, len(matches))
+	for _, match := range matches {
+		fixture, ok := fixtures[match.Fixture]
+		if ok && fixture.Finished {
+			completed = append(completed, match)
+		}
+	}
+	return completed
+}
+
+// chanceOfPlayingForGameweek keeps the API's current/next probability mapping
+// explicit. Later targets return nil rather than reusing another round's value.
+func chanceOfPlayingForGameweek(element fpl.Element, currentID, targetID int) *int {
+	if currentID <= 0 {
+		return nil
+	}
+	switch targetID {
+	case currentID:
+		return element.ChanceOfPlayingThisRound
+	case currentID + 1:
+		return element.ChanceOfPlayingNextRound
+	default:
+		return nil
+	}
 }
 
 func nextFixtureInfo(teamID, gwID int, fixtures []fpl.Fixture, teamByID map[int]fpl.Team) *FixtureInfo {
