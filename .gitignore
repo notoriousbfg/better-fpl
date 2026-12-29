@@ -1,0 +1,8 @@
+data/raw/
+public/
+models/
+training/.venv/
+training/__pycache__/
+*.pyc
+.DS_Store
+simple-fantasy

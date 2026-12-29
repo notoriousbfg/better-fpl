@@ -1,0 +1,31 @@
+{
+  "features": [
+    "position",
+    "is_home",
+    "fdr",
+    "minutes_last1",
+    "minutes_last3_avg",
+    "minutes_last5_avg",
+    "starts_last5",
+    "points_last3_avg",
+    "points_last5_avg",
+    "goals_last5",
+    "assists_last5",
+    "xg_last5",
+    "xa_last5",
+    "bps_last3_avg",
+    "influence_last3_avg",
+    "creativity_last3_avg",
+    "threat_last3_avg",
+    "clean_sheets_last5",
+    "goals_conceded_last5",
+    "season_apps",
+    "season_minutes",
+    "goals_p90",
+    "assists_p90",
+    "xg_p90",
+    "xa_p90",
+    "points_p90",
+    "bps_p90"
+  ]
+}

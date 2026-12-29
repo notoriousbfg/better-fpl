@@ -1,0 +1,345 @@
+/* Better FPL — next gameweek predictions (vanilla JS, no build step). */
+
+const POS_COLORS = {
+  GKP: "bg-amber-500/15 text-amber-400 border-amber-500/30",
+  DEF: "bg-sky-500/15 text-sky-400 border-sky-500/30",
+  MID: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+  FWD: "bg-rose-500/15 text-rose-400 border-rose-500/30",
+};
+const FDR_COLORS = {
+  1: "bg-emerald-500/20 text-emerald-300",
+  2: "bg-lime-500/20 text-lime-300",
+  3: "bg-yellow-500/20 text-yellow-300",
+  4: "bg-orange-500/20 text-orange-300",
+  5: "bg-red-500/20 text-red-300",
+};
+
+let DATA = null;
+let state = {
+  search: "",
+  position: "ALL",
+  sort: "expected_points",
+  hideUnavailable: true,
+};
+
+const fmt = (v, digits = 1) =>
+  v === null || v === undefined || Number.isNaN(v) ? "—" : Number(v).toFixed(digits);
+
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function init() {
+  try {
+    const res = await fetch("data.json", { cache: "no-store" });
+    DATA = await res.json();
+  } catch (e) {
+    document.getElementById("app").innerHTML =
+      '<div class="py-32 text-center text-red-400">Failed to load data.json — regenerate the site first.</div>';
+    return;
+  }
+  render();
+}
+
+function visiblePlayers() {
+  let players = DATA.players.slice();
+  if (state.hideUnavailable) {
+    players = players.filter((p) => availability(p) >= 0.5);
+  }
+  if (state.position !== "ALL") {
+    players = players.filter((p) => p.position === state.position);
+  }
+  const q = state.search.trim().toLowerCase();
+  if (q) {
+    players = players.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.team.toLowerCase().includes(q));
+  }
+  const key = state.sort;
+  players.sort((a, b) => (b[key] ?? -1) - (a[key] ?? -1));
+  return players;
+}
+
+function availability(p) {
+  return p.chance_of_playing === null || p.chance_of_playing === undefined
+    ? (p.status === "a" || p.status === "" ? 1 : 0)
+    : p.chance_of_playing / 100;
+}
+
+function deadlineCountdown(deadline) {
+  const diff = new Date(deadline) - new Date();
+  if (Number.isNaN(diff)) return "";
+  if (diff <= 0) return "deadline passed";
+  const d = Math.floor(diff / 86400000);
+  const h = Math.floor((diff % 86400000) / 3600000);
+  const m = Math.floor((diff % 3600000) / 60000);
+  return d > 0 ? `${d}d ${h}h to deadline` : `${h}h ${m}m to deadline`;
+}
+
+function posBadge(pos) {
+  return `<span class="inline-block w-9 text-center text-[10px] font-bold px-1.5 py-0.5 rounded border ${POS_COLORS[pos] || ""}">${esc(pos)}</span>`;
+}
+
+function fdrBadge(fdr, isBlank) {
+  if (isBlank) return `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/40 text-slate-400">BLANK</span>`;
+  return `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded ${FDR_COLORS[fdr] || "bg-slate-700/40 text-slate-400"}">FDR ${fdr}</span>`;
+}
+
+function fixtureCell(p) {
+  if (!p.fixture || p.fixture.is_blank) return `<span class="text-slate-500">no fixture</span>`;
+  const ha = p.fixture.is_home ? "H" : "A";
+  const dgw = p.fixture.is_doubled ? ` <span class="text-[10px] px-1 py-0.5 rounded bg-purple-500/20 text-purple-300 font-semibold">2x</span>` : "";
+  return `<span class="text-slate-300">${esc(p.fixture.opponent)}</span> <span class="text-slate-500">(${ha})</span> ${fdrBadge(p.fixture.fdr, false)}${dgw}`;
+}
+
+function topPicks() {
+  const byPos = {};
+  for (const p of DATA.players) {
+    if (availability(p) < 0.5) continue;
+    if (!byPos[p.position] || p.expected_points > byPos[p.position].expected_points) {
+      byPos[p.position] = p;
+    }
+  }
+  return ["GKP", "DEF", "MID", "FWD"].filter((pos) => byPos[pos]).map((pos) => byPos[pos]);
+}
+
+function render() {
+  const gw = DATA.gameweek;
+  const model = DATA.model || {};
+  const players = visiblePlayers();
+  const picks = topPicks();
+
+  const metricBadge = (label, m, key) =>
+    m && m[key] !== undefined
+      ? `<span class="px-2.5 py-1 rounded-md bg-panel border border-edge text-xs text-slate-400">${label} <span class="text-emerald-400 font-semibold">${fmt(m[key], 2)}</span></span>`
+      : "";
+
+  document.getElementById("app").innerHTML = `
+    <header class="pt-8 pb-6">
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 class="text-3xl font-black tracking-tight text-white">
+            Better <span class="text-emerald-400">FPL</span>
+          </h1>
+          <p class="text-slate-400 mt-1 text-sm">
+            ${esc(gw.name)} predictions from raw player data — XGBoost + LightGBM ensemble
+          </p>
+        </div>
+        <div class="text-right">
+          <div class="text-sm font-semibold text-emerald-400">${esc(deadlineCountdown(gw.deadline))}</div>
+          <div class="text-xs text-slate-500 mt-1">generated ${esc(new Date(DATA.generated_at).toUTCString())}</div>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2 mt-4">
+        ${metricBadge("ensemble MAE", model.blend, "mae")}
+        ${metricBadge("xgboost MAE", model.xgb, "mae")}
+        ${metricBadge("lightgbm MAE", model.lgb, "mae")}
+        ${model.n_rows ? `<span class="px-2.5 py-1 rounded-md bg-panel border border-edge text-xs text-slate-400">trained on <span class="text-slate-200 font-semibold">${model.n_rows.toLocaleString()}</span> player-matches</span>` : ""}
+      </div>
+    </header>
+
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+      ${picks.map((p) => `
+        <button data-player="${p.id}" class="player-card text-left bg-panel border border-edge rounded-xl p-4 hover:border-emerald-500/50 transition-colors">
+          <div class="flex items-center justify-between mb-2">${posBadge(p.position)}
+            <span class="text-lg font-black text-emerald-400">${fmt(p.expected_points)}</span></div>
+          <div class="font-bold text-white text-sm">${esc(p.name)}</div>
+          <div class="text-xs text-slate-500 mt-0.5">${esc(p.team)} · ${fixtureCell(p)}</div>
+          <div class="text-[11px] text-slate-400 mt-2">xG(5) ${fmt(p.form.xg_last5)} · xA(5) ${fmt(p.form.xa_last5)}</div>
+        </button>`).join("")}
+    </section>
+
+    <section class="bg-panel border border-edge rounded-xl overflow-hidden">
+      <div class="flex flex-wrap gap-3 p-4 border-b border-edge items-center">
+        <input id="search" type="search" placeholder="Search player or team…" value="${esc(state.search)}"
+          class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-56 focus:outline-none focus:border-emerald-500/60" />
+        <select id="position" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500/60">
+          ${["ALL", "GKP", "DEF", "MID", "FWD"].map((p) => `<option value="${p}" ${state.position === p ? "selected" : ""}>${p === "ALL" ? "All positions" : p}</option>`).join("")}
+        </select>
+        <select id="sort" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500/60">
+          <option value="expected_points" ${state.sort === "expected_points" ? "selected" : ""}>Sort: expected points</option>
+          <option value="predicted_points" ${state.sort === "predicted_points" ? "selected" : ""}>Sort: predicted points</option>
+          <option value="points_per_million" ${state.sort === "points_per_million" ? "selected" : ""}>Sort: points per £m</option>
+          <option value="ownership" ${state.sort === "ownership" ? "selected" : ""}>Sort: ownership</option>
+          <option value="price" ${state.sort === "price" ? "selected" : ""}>Sort: price</option>
+        </select>
+        <label class="flex items-center gap-2 text-sm text-slate-400 cursor-pointer select-none">
+          <input id="hide-unavailable" type="checkbox" ${state.hideUnavailable ? "checked" : ""} class="accent-emerald-500" />
+          Hide &lt;50% availability
+        </label>
+        <span class="ml-auto text-xs text-slate-500">${players.length} players</span>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-edge">
+              <th class="px-4 py-3">#</th>
+              <th class="px-4 py-3">Player</th>
+              <th class="px-4 py-3">Fixture</th>
+              <th class="px-4 py-3 text-right">£m</th>
+              <th class="px-4 py-3 text-right">Own%</th>
+              <th class="px-4 py-3 text-right">Min(3)</th>
+              <th class="px-4 py-3 text-right">Pts(3)</th>
+              <th class="px-4 py-3 text-right">xG(5)</th>
+              <th class="px-4 py-3 text-right">xGB</th>
+              <th class="px-4 py-3 text-right">LGB</th>
+              <th class="px-4 py-3 text-right">Pred</th>
+              <th class="px-4 py-3 text-right">Expected</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${players.slice(0, 100).map((p, i) => `
+              <tr data-player="${p.id}" class="player-row border-b border-edge/60 hover:bg-white/[0.03] cursor-pointer ${availability(p) < 1 ? "opacity-60" : ""}">
+                <td class="px-4 py-2.5 text-slate-500 text-xs">${i + 1}</td>
+                <td class="px-4 py-2.5">
+                  <div class="flex items-center gap-2">
+                    ${posBadge(p.position)}
+                    <div>
+                      <div class="font-semibold text-white">${esc(p.name)}${p.news ? ` <span class="text-amber-400" title="${esc(p.news)}">⚠</span>` : ""}</div>
+                      <div class="text-[11px] text-slate-500">${esc(p.team)}</div>
+                    </div>
+                  </div>
+                </td>
+                <td class="px-4 py-2.5 text-xs whitespace-nowrap">${fixtureCell(p)}</td>
+                <td class="px-4 py-2.5 text-right text-slate-300">${fmt(p.price)}</td>
+                <td class="px-4 py-2.5 text-right text-slate-400">${fmt(p.ownership)}</td>
+                <td class="px-4 py-2.5 text-right text-slate-400">${fmt(p.form.minutes_last3_avg, 0)}</td>
+                <td class="px-4 py-2.5 text-right text-slate-400">${fmt(p.form.points_last3_avg)}</td>
+                <td class="px-4 py-2.5 text-right text-slate-400">${fmt(p.form.xg_last5)}</td>
+                <td class="px-4 py-2.5 text-right text-slate-500">${fmt(p.xgb_points)}</td>
+                <td class="px-4 py-2.5 text-right text-slate-500">${fmt(p.lgb_points)}</td>
+                <td class="px-4 py-2.5 text-right font-semibold text-slate-200">${fmt(p.predicted_points)}</td>
+                <td class="px-4 py-2.5 text-right font-black text-emerald-400">${fmt(p.expected_points)}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>
+        ${players.length > 100 ? `<div class="p-3 text-center text-xs text-slate-500">showing top 100 of ${players.length} — narrow with search/filters</div>` : ""}
+      </div>
+    </section>
+
+    <footer class="mt-8 text-xs text-slate-600 leading-relaxed">
+      <p>Predicted points = average of XGBoost and LightGBM models trained on raw per-match player data
+      (minutes, xG, xA, BPS, creativity, influence, threat) from the ${model.seasons ? esc(model.seasons.join(", ")) : "recent"} season(s).
+      Expected points = predicted × chance of playing. Fixture difficulty ratings (FDR) from the official FPL API.</p>
+      <p class="mt-1">Holdout MAE ≈ ${fmt(model.blend?.mae, 2)} pts/player-match. Models are probabilistic — not fantasy advice guarantees. Data: fantasy.premierleague.com.</p>
+    </footer>
+  `;
+
+  document.getElementById("search").addEventListener("input", (e) => { state.search = e.target.value; rerender(); });
+  document.getElementById("position").addEventListener("change", (e) => { state.position = e.target.value; rerender(); });
+  document.getElementById("sort").addEventListener("change", (e) => { state.sort = e.target.value; rerender(); });
+  document.getElementById("hide-unavailable").addEventListener("change", (e) => { state.hideUnavailable = e.target.checked; rerender(); });
+
+  document.querySelectorAll("[data-player]").forEach((el) =>
+    el.addEventListener("click", () => openDrawer(Number(el.dataset.player))));
+}
+
+function rerender() {
+  const focus = document.activeElement?.id;
+  const caret = document.activeElement?.selectionStart;
+  render();
+  if (focus === "search") {
+    const el = document.getElementById("search");
+    el.focus();
+    if (caret !== null && caret !== undefined) el.setSelectionRange(caret, caret);
+  }
+}
+
+function openDrawer(id) {
+  const p = DATA.players.find((x) => x.id === id);
+  if (!p) return;
+  const f = p.features || {};
+  const rows = [
+    ["Minutes (last 3 avg)", fmt(f.minutes_last3_avg)],
+    ["Start rate (last 5)", f.starts_last5 != null ? `${Math.round(f.starts_last5 * 100)}%` : "—"],
+    ["Points (last 3 avg)", fmt(f.points_last3_avg)],
+    ["Points (last 5 avg)", fmt(f.points_last5_avg)],
+    ["Goals (last 5)", fmt(f.goals_last5, 0)],
+    ["Assists (last 5)", fmt(f.assists_last5, 0)],
+    ["xG (last 5)", fmt(f.xg_last5, 2)],
+    ["xA (last 5)", fmt(f.xa_last5, 2)],
+    ["BPS (last 3 avg)", fmt(f.bps_last3_avg)],
+    ["Creativity (last 3)", fmt(f.creativity_last3_avg)],
+    ["Influence (last 3)", fmt(f.influence_last3_avg)],
+    ["Threat (last 3)", fmt(f.threat_last3_avg)],
+    ["Goals p90 (season)", fmt(f.goals_p90, 2)],
+    ["Assists p90 (season)", fmt(f.assists_p90, 2)],
+    ["xG p90 (season)", fmt(f.xg_p90, 2)],
+    ["xA p90 (season)", fmt(f.xa_p90, 2)],
+    ["Points p90 (season)", fmt(f.points_p90, 2)],
+    ["BPS p90 (season)", fmt(f.bps_p90)],
+    ["Season apps", fmt(f.season_apps, 0)],
+    ["Season minutes", fmt(f.season_minutes, 0)],
+  ];
+
+  const panel = document.getElementById("drawer-panel");
+  panel.innerHTML = `
+    <div class="flex items-start justify-between mb-1">
+      <div>
+        <div class="flex items-center gap-2 mb-1">${posBadge(p.position)} <span class="text-xs text-slate-500">${esc(p.team)}</span></div>
+        <h2 class="text-2xl font-black text-white">${esc(p.name)}</h2>
+      </div>
+      <button id="drawer-close" class="text-slate-500 hover:text-white text-2xl leading-none">&times;</button>
+    </div>
+    ${p.news ? `<div class="mt-3 text-xs bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-lg p-3">${esc(p.news)}${p.chance_of_playing != null ? ` — ${p.chance_of_playing}% chance of playing` : ""}</div>` : ""}
+
+    <div class="grid grid-cols-3 gap-2 mt-5">
+      <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
+        <div class="text-lg font-black text-emerald-400">${fmt(p.expected_points)}</div>
+        <div class="text-[10px] uppercase tracking-wide text-slate-500 mt-1">Expected pts</div>
+      </div>
+      <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
+        <div class="text-lg font-black text-white">${fmt(p.predicted_points)}</div>
+        <div class="text-[10px] uppercase tracking-wide text-slate-500 mt-1">Predicted pts</div>
+      </div>
+      <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
+        <div class="text-lg font-black text-white">${fmt(p.points_per_million)}</div>
+        <div class="text-[10px] uppercase tracking-wide text-slate-500 mt-1">Pts / £m</div>
+      </div>
+    </div>
+
+    <div class="mt-5 text-sm">
+      <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Next fixture</div>
+      <div class="bg-pitch rounded-lg p-3 border border-edge">${fixtureCell(p)}
+        ${p.fixture && p.fixture.kickoff ? `<span class="text-xs text-slate-500 ml-2">${esc(new Date(p.fixture.kickoff).toUTCString())}</span>` : ""}</div>
+    </div>
+
+    <div class="mt-5 text-sm">
+      <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Model inputs (raw data)</div>
+      <div class="bg-pitch rounded-lg border border-edge divide-y divide-edge/60">
+        ${rows.map(([k, v]) => `<div class="flex justify-between px-3 py-1.5"><span class="text-slate-400">${k}</span><span class="text-slate-200 font-medium tabular-nums">${v}</span></div>`).join("")}
+      </div>
+    </div>
+
+    <div class="mt-5 text-sm">
+      <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Per-model predictions</div>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
+          <div class="font-bold text-white">${fmt(p.xgb_points, 2)}</div>
+          <div class="text-[10px] text-slate-500 mt-0.5">XGBoost</div>
+        </div>
+        <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
+          <div class="font-bold text-white">${fmt(p.lgb_points, 2)}</div>
+          <div class="text-[10px] text-slate-500 mt-0.5">LightGBM</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-6 text-[11px] text-slate-600">
+      £${fmt(p.price)}m · ${fmt(p.ownership)}% ownership · ${p.total_points_season} season points
+    </div>
+  `;
+  document.getElementById("drawer").classList.remove("hidden");
+  document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+  document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
+}
+
+function closeDrawer() {
+  document.getElementById("drawer").classList.add("hidden");
+}
+
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+
+init();
