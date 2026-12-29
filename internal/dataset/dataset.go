@@ -15,16 +15,16 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"time"
 
 	"better-fpl/internal/fpl"
+	"better-fpl/internal/historical"
 )
 
 // CurrentSeasonLabel is used for rows from the live season (the API's
-// element-summary "history" block has no season field).
-//
-// Note: "history_past" holds per-SEASON aggregate rows (season_name, totals),
-// not per-match rows, so match-level training data comes from the current
-// season only. The dataset grows by ~600 rows per gameweek.
+// element-summary "history" block has no season field). Imported historical
+// match rows carry their own season labels; the API's "history_past" block
+// holds per-season aggregates and is not used for match-level training.
 const CurrentSeasonLabel = "current"
 
 var nan = math.NaN()
@@ -35,7 +35,6 @@ var nan = math.NaN()
 var FeatureNames = []string{
 	"position",
 	"is_home",
-	"fdr",
 	"minutes_last1",
 	"minutes_last3_avg",
 	"minutes_last5_avg",
@@ -60,6 +59,13 @@ var FeatureNames = []string{
 	"xa_p90",
 	"points_p90",
 	"bps_p90",
+	// Derived fixture difficulty uses point-in-time raw data. Official FDR is
+	// display-only because historical snapshots are not safe training inputs.
+	// These features cover the opponent's recent form and the reverse fixture.
+	"opp_xg_for_last5",
+	"opp_xg_against_last5",
+	"rev_goal_diff",
+	"rev_xg_diff",
 }
 
 // Features is a feature vector that round-trips through JSON with NaN
@@ -131,13 +137,15 @@ type PlayerInfo struct {
 
 // FixtureInfo describes the fixture a prediction is made for.
 type FixtureInfo struct {
-	Opponent     string  `json:"opponent"`
-	OpponentID   int     `json:"opponent_id"`
-	IsHome       bool    `json:"is_home"`
-	FDR          float64 `json:"fdr"` // 0 when the team has no fixture (blank GW)
-	Kickoff      string  `json:"kickoff"`
-	IsDoubled    bool    `json:"is_doubled"`
-	IsBlank      bool    `json:"is_blank"`
+	Opponent   string  `json:"opponent"`
+	OpponentID int     `json:"opponent_id"`
+	IsHome     bool    `json:"is_home"`
+	FDR        float64 `json:"fdr"` // 0 when the team has no fixture (blank GW)
+	Kickoff    string  `json:"kickoff"`
+	IsDoubled  bool    `json:"is_doubled"`
+	IsBlank    bool    `json:"is_blank"`
+
+	kickoffTime time.Time
 }
 
 // PredictPlayer is one player's prediction input row.
@@ -156,7 +164,7 @@ type Gameweek struct {
 
 // PredictInput is written to data/predict.json and consumed by the predict step.
 type PredictInput struct {
-	Gameweek Gameweek      `json:"gameweek"`
+	Gameweek Gameweek        `json:"gameweek"`
 	Players  []PredictPlayer `json:"players"`
 }
 
@@ -179,8 +187,17 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 	if gw == nil {
 		return nil, fmt.Errorf("could not determine target gameweek from events")
 	}
+	timelines := buildTeamTimelines(bs, fixtures, summaries)
+	historicalSeasons, err := historical.Load(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("loading historical data: %w", err)
+	}
 
-	var rows []TrainRow
+	rows := make([]TrainRow, 0)
+	for _, season := range historicalSeasons {
+		rows = append(rows, buildHistoricalTrainRows(season)...)
+	}
+
 	predict := &PredictInput{
 		Gameweek: Gameweek{
 			ID:       gw.ID,
@@ -199,14 +216,15 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 		// Training rows: one per completed match, features computed strictly
 		// from data available before that match.
 		for i, m := range matches {
-			ctx := matchContext{fdr: nan}
+			ctx := nanContext()
 			ctx.isHome = boolToFloat(m.WasHome)
+			cutoff := time.Time{}
 			if f, ok := fixtureByID[m.Fixture]; ok {
-				if m.WasHome {
-					ctx.fdr = float64(f.TeamHDifficulty)
-				} else {
-					ctx.fdr = float64(f.TeamADifficulty)
+				if f.KickoffTime != nil {
+					cutoff = *f.KickoffTime
 				}
+				ctx.oppXGFor5, ctx.oppXGAgainst5 = oppFormBefore(timelines[m.OpponentTeam], cutoff)
+				ctx.revGoalDiff, ctx.revXGDiff = reverseFixtureBefore(timelines[el.Team], m.OpponentTeam, cutoff)
 			}
 			rows = append(rows, TrainRow{
 				Season:   m.Season,
@@ -220,10 +238,11 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 		// Prediction row: features from everything played so far this season,
 		// plus the target gameweek fixture context.
 		fi := nextFixtureInfo(el.Team, gw.ID, fixtures, teamByID)
-		ctx := matchContext{isHome: nan, fdr: nan}
+		ctx := nanContext()
 		if fi != nil && !fi.IsBlank {
 			ctx.isHome = boolToFloat(fi.IsHome)
-			ctx.fdr = fi.FDR
+			ctx.oppXGFor5, ctx.oppXGAgainst5 = oppFormBefore(timelines[fi.OpponentID], fi.kickoffTime)
+			ctx.revGoalDiff, ctx.revXGDiff = reverseFixtureBefore(timelines[el.Team], fi.OpponentID, fi.kickoffTime)
 		}
 		pos := posByID[el.ElementType]
 		predict.Players = append(predict.Players, PredictPlayer{
@@ -322,13 +341,224 @@ func nextFixtureInfo(teamID, gwID int, fixtures []fpl.Fixture, teamByID map[int]
 	fi.Opponent = teamByID[fi.OpponentID].ShortName
 	if f.KickoffTime != nil {
 		fi.Kickoff = f.KickoffTime.Format("2006-01-02T15:04:05Z")
+		fi.kickoffTime = *f.KickoffTime
 	}
 	return fi
 }
 
 type matchContext struct {
-	isHome float64
-	fdr    float64
+	isHome        float64
+	oppXGFor5     float64
+	oppXGAgainst5 float64
+	revGoalDiff   float64
+	revXGDiff     float64
+}
+
+func nanContext() matchContext {
+	return matchContext{
+		isHome:    nan,
+		oppXGFor5: nan, oppXGAgainst5: nan,
+		revGoalDiff: nan, revXGDiff: nan,
+	}
+}
+
+// teamMatch is one completed match from a team's perspective, used to derive
+// fixture-difficulty features from raw results.
+type teamMatch struct {
+	kickoff  time.Time
+	opp      int
+	gf, ga   int
+	xgf, xga float64
+}
+
+// buildTeamTimelines assembles a chronological match list per team from
+// finished fixtures, with team xG aggregated from the per-player summaries.
+func buildTeamTimelines(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Summary) map[int][]teamMatch {
+	teamByElement := make(map[int]int, len(bs.Elements))
+	for _, el := range bs.Elements {
+		teamByElement[el.ID] = el.Team
+	}
+	xgByFixtureTeam := make(map[int]map[int]float64)
+	for elID, s := range summaries {
+		team, ok := teamByElement[elID]
+		if !ok {
+			continue
+		}
+		for _, m := range s.History {
+			if xgByFixtureTeam[m.Fixture] == nil {
+				xgByFixtureTeam[m.Fixture] = make(map[int]float64, 2)
+			}
+			xgByFixtureTeam[m.Fixture][team] += m.ExpectedGoals.Float64()
+		}
+	}
+
+	timelines := make(map[int][]teamMatch, len(bs.Teams))
+	for _, f := range fixtures {
+		if f.Event == nil || !f.Finished || f.TeamHScore == nil || f.TeamAScore == nil || f.KickoffTime == nil {
+			continue
+		}
+		h, a := *f.TeamHScore, *f.TeamAScore
+		xg := xgByFixtureTeam[f.ID]
+		timelines[f.TeamH] = append(timelines[f.TeamH], teamMatch{
+			kickoff: *f.KickoffTime, opp: f.TeamA,
+			gf: h, ga: a, xgf: xg[f.TeamH], xga: xg[f.TeamA],
+		})
+		timelines[f.TeamA] = append(timelines[f.TeamA], teamMatch{
+			kickoff: *f.KickoffTime, opp: f.TeamH,
+			gf: a, ga: h, xgf: xg[f.TeamA], xga: xg[f.TeamH],
+		})
+	}
+	for _, tl := range timelines {
+		sort.Slice(tl, func(i, j int) bool { return tl[i].kickoff.Before(tl[j].kickoff) })
+	}
+	return timelines
+}
+
+// buildHistoricalTrainRows computes features independently within each
+// imported season. Derived difficulty uses only data available before kickoff.
+func buildHistoricalTrainRows(season historical.SeasonData) []TrainRow {
+	byPlayer := make(map[int][]historical.Row)
+	for _, row := range season.Rows {
+		byPlayer[row.Element] = append(byPlayer[row.Element], row)
+	}
+	playerIDs := make([]int, 0, len(byPlayer))
+	for id := range byPlayer {
+		playerIDs = append(playerIDs, id)
+	}
+	sort.Ints(playerIDs)
+
+	timelines := buildHistoricalTeamTimelines(season.Rows)
+	rows := make([]TrainRow, 0, len(season.Rows))
+	for _, playerID := range playerIDs {
+		matches := byPlayer[playerID]
+		sort.SliceStable(matches, func(i, j int) bool {
+			a, b := matches[i], matches[j]
+			if !a.KickoffTime.Equal(b.KickoffTime) {
+				return a.KickoffTime.Before(b.KickoffTime)
+			}
+			if a.Round != b.Round {
+				return a.Round < b.Round
+			}
+			return a.Fixture < b.Fixture
+		})
+
+		prior := make([]fpl.MatchRow, 0, len(matches))
+		for _, match := range matches {
+			ctx := nanContext()
+			ctx.isHome = boolToFloat(match.WasHome)
+			ctx.oppXGFor5, ctx.oppXGAgainst5 = oppFormBefore(timelines[match.OpponentTeam], match.KickoffTime)
+			ctx.revGoalDiff, ctx.revXGDiff = reverseFixtureBefore(timelines[match.Team], match.OpponentTeam, match.KickoffTime)
+			rows = append(rows, TrainRow{
+				Season:   season.Season,
+				Round:    match.Round,
+				Element:  playerID,
+				Features: computeFeatures(match.Position, prior, ctx),
+				Target:   float64(match.TotalPoints),
+			})
+			raw := match.MatchRow
+			raw.Season = season.Season
+			prior = append(prior, raw)
+		}
+	}
+	return rows
+}
+
+type historicalFixture struct {
+	kickoff   time.Time
+	home      int
+	away      int
+	homeScore int
+	awayScore int
+	xgByTeam  map[int]float64
+}
+
+// buildHistoricalTeamTimelines reconstructs team results and xG from player
+// rows. IDs are only meaningful within this one season's timeline map.
+func buildHistoricalTeamTimelines(rows []historical.Row) map[int][]teamMatch {
+	fixtures := make(map[int]*historicalFixture)
+	for _, row := range rows {
+		if row.KickoffTime.IsZero() {
+			continue
+		}
+		home, away := row.Team, row.OpponentTeam
+		if !row.WasHome {
+			home, away = row.OpponentTeam, row.Team
+		}
+		fixture := fixtures[row.Fixture]
+		if fixture == nil {
+			fixture = &historicalFixture{
+				kickoff:   row.KickoffTime,
+				home:      home,
+				away:      away,
+				homeScore: row.TeamHScore,
+				awayScore: row.TeamAScore,
+				xgByTeam:  make(map[int]float64),
+			}
+			fixtures[row.Fixture] = fixture
+		}
+		fixture.xgByTeam[row.Team] += row.ExpectedGoals.Float64()
+	}
+
+	timelines := make(map[int][]teamMatch)
+	for _, fixture := range fixtures {
+		xgFor := func(team int) float64 {
+			value, ok := fixture.xgByTeam[team]
+			if !ok {
+				return nan
+			}
+			return value
+		}
+		homeXG, awayXG := xgFor(fixture.home), xgFor(fixture.away)
+		timelines[fixture.home] = append(timelines[fixture.home], teamMatch{
+			kickoff: fixture.kickoff, opp: fixture.away,
+			gf: fixture.homeScore, ga: fixture.awayScore,
+			xgf: homeXG, xga: awayXG,
+		})
+		timelines[fixture.away] = append(timelines[fixture.away], teamMatch{
+			kickoff: fixture.kickoff, opp: fixture.home,
+			gf: fixture.awayScore, ga: fixture.homeScore,
+			xgf: awayXG, xga: homeXG,
+		})
+	}
+	for _, timeline := range timelines {
+		sort.Slice(timeline, func(i, j int) bool {
+			return timeline[i].kickoff.Before(timeline[j].kickoff)
+		})
+	}
+	return timelines
+}
+
+// oppFormBefore returns the opponent's mean xG scored/conceded over their
+// last (up to) 5 matches kicked off strictly before `before`.
+func oppFormBefore(tl []teamMatch, before time.Time) (float64, float64) {
+	var fs, as []float64
+	for i := len(tl) - 1; i >= 0 && len(fs) < 5; i-- {
+		if tl[i].kickoff.Before(before) {
+			fs = append(fs, tl[i].xgf)
+			as = append(as, tl[i].xga)
+		}
+	}
+	if len(fs) == 0 {
+		return nan, nan
+	}
+	var sf, sa float64
+	for i := range fs {
+		sf += fs[i]
+		sa += as[i]
+	}
+	return sf / float64(len(fs)), sa / float64(len(fs))
+}
+
+// reverseFixtureBefore finds the earlier meeting between the two teams this
+// season (the reverse fixture) and returns its goal and xG difference from
+// the team's perspective. NaN until it has been played.
+func reverseFixtureBefore(tl []teamMatch, opp int, before time.Time) (float64, float64) {
+	for i := len(tl) - 1; i >= 0; i-- {
+		if tl[i].kickoff.Before(before) && tl[i].opp == opp {
+			return float64(tl[i].gf - tl[i].ga), tl[i].xgf - tl[i].xga
+		}
+	}
+	return nan, nan
 }
 
 // computeFeatures builds the feature vector from the matches played before
@@ -345,7 +575,10 @@ func computeFeatures(position int, prior []fpl.MatchRow, ctx matchContext) Featu
 
 	set("position", float64(position))
 	set("is_home", ctx.isHome)
-	set("fdr", ctx.fdr)
+	set("opp_xg_for_last5", ctx.oppXGFor5)
+	set("opp_xg_against_last5", ctx.oppXGAgainst5)
+	set("rev_goal_diff", ctx.revGoalDiff)
+	set("rev_xg_diff", ctx.revXGDiff)
 
 	// Rolling windows over the most recent matches.
 	if n := len(prior); n > 0 {

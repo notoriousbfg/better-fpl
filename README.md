@@ -5,27 +5,32 @@ next gameweek, published as a static GitHub Pages site.
 
 Unlike heuristic tools that lean on the FPL API's own aggregated signals
 (form, ICT index, ep_next), this project trains **XGBoost** and **LightGBM**
-gradient-boosted models on **raw per-match player data** scraped from the FPL
-API: minutes, goals, assists, xG, xA, BPS, bonus, clean sheets, creativity,
-influence and threat — turned into rolling windows and per-90 rates.
+gradient-boosted models on **raw per-match player data** from the official FPL
+API and the vaastav historical mirror: minutes, goals, assists, xG, xA, BPS,
+bonus, clean sheets, creativity, influence and threat — turned into rolling
+windows and per-90 rates.
 
 ## Architecture
 
 ```
-FPL API ──scrape──▶ data/raw ──dataset──▶ train.csv + predict.json   (Go)
-                                              │
+FPL API ──scrape──▶ data/raw ────────┐
+                                     ├─dataset──▶ train.csv + predict.json
+vaastav ──import──▶ data/historical ─┘                     │
+                                                            ▼
                               training/train.py (Python: XGBoost + LightGBM)
-                                              │
-                                    models/{xgb_model.json, lgb_model.txt}
-                                              │
-                    predict (pure-Go tree inference) ──▶ predictions.json
-                                              │
-                          site (embedded frontend) ──▶ public/ ──▶ GitHub Pages
+                                                            │
+                                                  models/{xgb_model.json, lgb_model.txt}
+                                                            │
+                          predict (pure-Go tree inference) ──▶ predictions.json
+                                                            │
+                                site (embedded frontend) ──▶ public/ ──▶ GitHub Pages
 ```
 
-- **Go** does everything at runtime: scraping, feature engineering, model
-  inference (a from-scratch traversal of the exported boosted trees, verified
-  against the native libraries) and site generation. No cgo, no dependencies.
+- **Go** does everything at runtime: scraping, historical import, feature
+  engineering, model inference (a from-scratch traversal of the exported
+  boosted trees, verified against the native libraries) and site generation.
+  No cgo or third-party dependencies. Historical caches live in the ignored
+  `data/historical/` directory.
 - **Python** is used only to *train* the models (`training/train.py`), with a
   chronological holdout for honest metrics before retraining on all data.
 - **GitHub Actions** (`.github/workflows/update-predictions.yml`) reruns the
@@ -33,21 +38,28 @@ FPL API ──scrape──▶ data/raw ──dataset──▶ train.csv + predic
 
 ## Features
 
-Per player-match the model sees 27 features built only from data available
+Per player-match the model sees 30 features built only from data available
 *before* kick-off:
 
-- context: position, home/away, fixture difficulty (FDR)
+- context: position and home/away
 - rolling raw form: minutes/points/BPS/influence/creativity/threat (last 3),
   goals/assists/xG/xA/clean sheets/goals conceded/start rate (last 5)
 - season-to-date: apps, minutes, and per-90 rates for goals, assists, xG, xA,
   points, BPS
+- derived fixture difficulty: opponent mean xG for/against over their last
+  five matches, plus goal and xG differences from the reverse fixture
 
-Training data is every completed player-match of the live season: the FPL
-API exposes match-level rows only for the current season (its
-`history_past` block holds per-season aggregates), so the dataset starts at
-~11k rows and grows by ~600 rows per gameweek — retraining on the daily cron
-keeps it fresh. Missing values are native to both models (NaN) — e.g. rolling
-stats for players who haven't featured yet.
+Training data combines 2023-24, 2024-25, 2025-26 and the live season (~98k
+rows at import time). The official API exposes match-level rows only for the
+current season, so `make import-historical` backfills earlier seasons from
+vaastav; the live dataset then grows by roughly 600 rows per gameweek.
+Missing values are native to both models (NaN), such as rolling stats for
+players who have not featured yet.
+
+Official FDR remains visible as fixture context on the site but is not a model
+input. The historical mirror retains later FDR snapshots rather than
+point-in-time ratings, while the derived difficulty features use only data
+available before each match.
 
 The site shows predicted points per model, the 50/50 ensemble blend, and
 **expected points** (blend × chance of playing), with search, position/sort
@@ -57,6 +69,7 @@ filters and a detail drawer showing every raw model input per player.
 
 ```sh
 make scrape     # download raw API data (~700 requests, cached in data/raw)
+make import-historical  # cache 2023-24 through 2025-26 from vaastav
 make dataset    # build data/train.csv + data/predict.json
 make train      # Python: train + export both models (needs training/.venv)
 make predict    # Go inference -> data/predictions.json
@@ -84,3 +97,6 @@ Or run the whole thing (after training once): `make pipeline`.
   single fixture in v1.
 - The FPL API is unofficial and unauthenticated; scrape politely (the client
   is rate-limited to ~6 concurrent requests).
+- Historical rows come from `vaastav/Fantasy-Premier-League`. Its license
+  states that the data remains the property of fantasy.premierleague.com and
+  understat.com; treat the import as personal, non-commercial use.

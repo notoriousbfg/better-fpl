@@ -5,6 +5,7 @@
 // Usage:
 //
 //	better-fpl scrape              # download raw API data into data/raw
+//	better-fpl import-historical   # cache a previous season from vaastav
 //	better-fpl dataset             # build data/train.csv + data/predict.json
 //	better-fpl predict             # score players -> data/predictions.json
 //	better-fpl site                # render the static site -> public/
@@ -18,6 +19,7 @@ import (
 
 	"better-fpl/internal/dataset"
 	"better-fpl/internal/fpl"
+	"better-fpl/internal/historical"
 	"better-fpl/internal/predict"
 	"better-fpl/internal/site"
 )
@@ -32,6 +34,7 @@ func main() {
 	dataDir := fs.String("data", "data", "directory for scraped data and datasets")
 	modelsDir := fs.String("models", "models", "directory containing trained models")
 	outDir := fs.String("out", "public", "output directory for the static site")
+	season := fs.String("season", "2025-26", "historical season to import")
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		os.Exit(2)
 	}
@@ -40,6 +43,8 @@ func main() {
 	switch cmd {
 	case "scrape":
 		err = runScrape(*dataDir)
+	case "import-historical":
+		err = runImportHistorical(*dataDir, *season)
 	case "dataset":
 		_, err = runDataset(*dataDir)
 	case "predict":
@@ -68,11 +73,15 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: better-fpl <scrape|dataset|predict|site|pipeline> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: better-fpl <scrape|import-historical|dataset|predict|site|pipeline> [flags]")
 }
 
 func runScrape(dataDir string) error {
 	return fpl.NewClient().Scrape(dataDir)
+}
+
+func runImportHistorical(dataDir, season string) error {
+	return historical.Import(season, dataDir)
 }
 
 func runDataset(dataDir string) (*dataset.PredictInput, error) {

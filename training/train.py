@@ -76,10 +76,11 @@ def main():
     df = df.sort_values(["season_key", "round"]).reset_index(drop=True)
 
     # Chronological holdout: last HOLDOUT_GW rounds of the newest season.
-    latest_season = df["season_key"].iloc[-1]
-    rounds = sorted(df.loc[df["season_key"] == latest_season, "round"].unique())
+    latest_season_key = df["season_key"].iloc[-1]
+    latest_season = df["season"].iloc[-1]
+    rounds = sorted(df.loc[df["season_key"] == latest_season_key, "round"].unique())
     cutoff_round = rounds[-HOLDOUT_GW] if len(rounds) > HOLDOUT_GW else rounds[0]
-    holdout = (df["season_key"] == latest_season) & (df["round"] >= cutoff_round)
+    holdout = (df["season_key"] == latest_season_key) & (df["round"] >= cutoff_round)
     train, valid = df[~holdout], df[holdout]
     print(f"rows: {len(df)} total, {len(train)} train, {len(valid)} holdout "
           f"({latest_season} GW{cutoff_round}+)")

@@ -57,9 +57,9 @@ type Team struct {
 }
 
 type ElementType struct {
-	ID          int    `json:"id"`
+	ID           int    `json:"id"`
 	SingularName string `json:"singular_name"`
-	ShortName   string `json:"singular_name_short"`
+	ShortName    string `json:"singular_name_short"`
 }
 
 type Element struct {
@@ -94,6 +94,8 @@ type Fixture struct {
 	Event           *int       `json:"event"`
 	TeamH           int        `json:"team_h"`
 	TeamA           int        `json:"team_a"`
+	TeamHScore      *int       `json:"team_h_score"`
+	TeamAScore      *int       `json:"team_a_score"`
 	TeamHDifficulty int        `json:"team_h_difficulty"`
 	TeamADifficulty int        `json:"team_a_difficulty"`
 	KickoffTime     *time.Time `json:"kickoff_time"`
@@ -103,32 +105,32 @@ type Fixture struct {
 // MatchRow is one played match for one player. Season is empty for rows from
 // the current-season "history" block (history_past rows carry their season).
 type MatchRow struct {
-	Season       string    `json:"season"`
-	Element      int       `json:"element"`
-	Fixture      int       `json:"fixture"`
-	OpponentTeam int       `json:"opponent_team"`
-	WasHome      bool      `json:"was_home"`
-	Round        int       `json:"round"`
-	Minutes      int       `json:"minutes"`
-	GoalsScored  int       `json:"goals_scored"`
-	Assists      int       `json:"assists"`
-	CleanSheets  int       `json:"clean_sheets"`
-	GoalsConceded int      `json:"goals_conceded"`
-	OwnGoals     int       `json:"own_goals"`
-	PenSaved     int       `json:"penalties_saved"`
-	PenMissed    int       `json:"penalties_missed"`
-	YellowCards  int       `json:"yellow_cards"`
-	RedCards     int       `json:"red_cards"`
-	Saves        int       `json:"saves"`
-	Bonus        int       `json:"bonus"`
-	BPS          int       `json:"bps"`
-	Influence    FlexFloat `json:"influence"`
-	Creativity   FlexFloat `json:"creativity"`
-	Threat       FlexFloat `json:"threat"`
-	ICTIndex     FlexFloat `json:"ict_index"`
-	ExpectedGoals FlexFloat `json:"expected_goals"`
+	Season          string    `json:"season"`
+	Element         int       `json:"element"`
+	Fixture         int       `json:"fixture"`
+	OpponentTeam    int       `json:"opponent_team"`
+	WasHome         bool      `json:"was_home"`
+	Round           int       `json:"round"`
+	Minutes         int       `json:"minutes"`
+	GoalsScored     int       `json:"goals_scored"`
+	Assists         int       `json:"assists"`
+	CleanSheets     int       `json:"clean_sheets"`
+	GoalsConceded   int       `json:"goals_conceded"`
+	OwnGoals        int       `json:"own_goals"`
+	PenSaved        int       `json:"penalties_saved"`
+	PenMissed       int       `json:"penalties_missed"`
+	YellowCards     int       `json:"yellow_cards"`
+	RedCards        int       `json:"red_cards"`
+	Saves           int       `json:"saves"`
+	Bonus           int       `json:"bonus"`
+	BPS             int       `json:"bps"`
+	Influence       FlexFloat `json:"influence"`
+	Creativity      FlexFloat `json:"creativity"`
+	Threat          FlexFloat `json:"threat"`
+	ICTIndex        FlexFloat `json:"ict_index"`
+	ExpectedGoals   FlexFloat `json:"expected_goals"`
 	ExpectedAssists FlexFloat `json:"expected_assists"`
-	TotalPoints  int       `json:"total_points"`
+	TotalPoints     int       `json:"total_points"`
 }
 
 type Summary struct {
@@ -211,10 +213,10 @@ func (c *Client) Scrape(dataDir string) error {
 	fmt.Printf("scraped fixtures (%d)\n", len(fixtures))
 
 	var (
-		mu      sync.Mutex
-		wg      sync.WaitGroup
+		mu       sync.Mutex
+		wg       sync.WaitGroup
 		firstErr error
-		done    int
+		done     int
 	)
 	sem := make(chan struct{}, 6)
 	for _, el := range bs.Elements {

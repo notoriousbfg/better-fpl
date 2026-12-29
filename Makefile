@@ -1,13 +1,19 @@
 GO ?= go
 PYTHON ?= training/.venv/bin/python
 
-.PHONY: all scrape dataset train predict site pipeline serve verify clean
+.PHONY: all scrape import-historical dataset train predict site pipeline serve verify clean
 
 all: pipeline
 
 ## Scrape raw FPL API data into data/raw
 scrape:
 	$(GO) run . scrape
+
+## Cache three previous seasons from the vaastav mirror
+import-historical:
+	$(GO) run . import-historical -season 2023-24
+	$(GO) run . import-historical -season 2024-25
+	$(GO) run . import-historical -season 2025-26
 
 ## Build training dataset + prediction features
 dataset:

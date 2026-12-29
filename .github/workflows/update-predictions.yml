@@ -12,6 +12,7 @@ on:
       - "training/**"
       - "main.go"
       - "go.mod"
+      - "Makefile"
       - ".github/workflows/update-predictions.yml"
 
 permissions:
@@ -44,6 +45,9 @@ jobs:
 
       - name: Scrape FPL API
         run: go run . scrape
+
+      - name: Import historical seasons
+        run: make import-historical
 
       - name: Build dataset
         run: go run . dataset

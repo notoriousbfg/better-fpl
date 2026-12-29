@@ -2,7 +2,6 @@
   "features": [
     "position",
     "is_home",
-    "fdr",
     "minutes_last1",
     "minutes_last3_avg",
     "minutes_last5_avg",
@@ -26,6 +25,10 @@
     "xg_p90",
     "xa_p90",
     "points_p90",
-    "bps_p90"
+    "bps_p90",
+    "opp_xg_for_last5",
+    "opp_xg_against_last5",
+    "rev_goal_diff",
+    "rev_xg_diff"
   ]
 }

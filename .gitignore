@@ -1,4 +1,5 @@
 data/raw/
+data/historical/
 public/
 models/
 training/.venv/
