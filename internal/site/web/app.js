@@ -14,6 +14,21 @@ const FDR_COLORS = {
   5: "bg-red-500/20 text-red-300",
 };
 
+const COLUMN_HELP = {
+  rank: "Rank in the currently selected sort order, starting at 1. Use the Sort menu to change the ordering.",
+  player: "Position (GKP/DEF/MID/FWD), player name and club. A warning symbol indicates an injury or availability note from the FPL API.",
+  fixture: "Next opponent with (H)ome or (A)way and official FDR from 1 (easiest) to 5 (hardest). 2x marks a double gameweek; BLANK means no fixture. FDR is display context, not a model input.",
+  price: "Current FPL price in millions of pounds.",
+  ownership: "Percentage of all FPL managers who currently own the player.",
+  minutes: "Average minutes across the last three recorded matches. Values near 90 suggest secure starts; low values can indicate rotation or limited appearances.",
+  points: "Average actual FPL points across the last three recorded matches. This is observed recent form, not a model prediction.",
+  xg: "Total expected goals (xG) across the last five matches. It estimates chance quality and shooting volume, independent of finishing luck.",
+  xgb: "Points predicted by the XGBoost model for the next fixture.",
+  lgb: "Points predicted by the LightGBM model for the next fixture.",
+  predicted: "The ensemble prediction: the simple average of the XGBoost and LightGBM predictions.",
+  expected: "Predicted points multiplied by the player's chance of playing, floored at zero. This drives the default ranking; players below 100% availability are faded.",
+};
+
 let DATA = null;
 let state = {
   search: "",
@@ -78,7 +93,7 @@ function deadlineCountdown(deadline) {
 }
 
 function posBadge(pos) {
-  return `<span class="inline-block w-9 text-center text-[10px] font-bold px-1.5 py-0.5 rounded border ${POS_COLORS[pos] || ""}">${esc(pos)}</span>`;
+  return `<span class="inline-block w-9 shrink-0 text-center text-[10px] font-bold px-1.5 py-0.5 rounded border ${POS_COLORS[pos] || ""}">${esc(pos)}</span>`;
 }
 
 function fdrBadge(fdr, isBlank) {
@@ -91,6 +106,23 @@ function fixtureCell(p) {
   const ha = p.fixture.is_home ? "H" : "A";
   const dgw = p.fixture.is_doubled ? ` <span class="text-[10px] px-1 py-0.5 rounded bg-purple-500/20 text-purple-300 font-semibold">2x</span>` : "";
   return `<span class="text-slate-300">${esc(p.fixture.opponent)}</span> <span class="text-slate-500">(${ha})</span> ${fdrBadge(p.fixture.fdr, false)}${dgw}`;
+}
+
+function helpHeader(label, key, right = false, mobile = false) {
+  const help = COLUMN_HELP[key];
+  const tooltipAlign = right ? "md:left-auto md:right-0" : "md:left-0 md:right-auto";
+  const visibility = mobile ? "" : "hidden md:table-cell";
+  return `<th class="px-2 py-3 sm:px-4 ${right ? "text-right" : "text-left"} ${visibility}">
+    <span class="inline-flex items-center gap-1">
+      <span>${esc(label)}</span>
+      <span class="group relative inline-flex">
+        <button type="button" aria-label="Explain ${esc(label)}" aria-describedby="column-help-${key}"
+          class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-slate-600 text-[9px] font-bold text-slate-500 transition-colors hover:border-emerald-400 hover:text-emerald-300 focus:border-emerald-400 focus:text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-400/50">?</button>
+        <span id="column-help-${key}" role="tooltip"
+          class="pointer-events-none fixed inset-x-4 bottom-4 z-40 w-auto rounded-lg border border-edge bg-pitch p-3 text-left text-[11px] font-normal normal-case leading-relaxed tracking-normal text-slate-300 opacity-0 shadow-xl transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 md:absolute md:bottom-auto md:top-full md:z-30 md:mt-2 md:w-64 ${tooltipAlign}">${esc(help)}</span>
+      </span>
+    </span>
+  </th>`;
 }
 
 function topPicks() {
@@ -126,7 +158,7 @@ function render() {
             ${esc(gw.name)} predictions from raw player data — XGBoost + LightGBM ensemble
           </p>
         </div>
-        <div class="text-right">
+        <div class="text-left sm:text-right">
           <div class="text-sm font-semibold text-emerald-400">${esc(deadlineCountdown(gw.deadline))}</div>
           <div class="text-xs text-slate-500 mt-1">generated ${esc(new Date(DATA.generated_at).toUTCString())}</div>
         </div>
@@ -139,7 +171,7 @@ function render() {
       </div>
     </header>
 
-    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
       ${picks.map((p) => `
         <button data-player="${p.id}" class="player-card text-left bg-panel border border-edge rounded-xl p-4 hover:border-emerald-500/50 transition-colors">
           <div class="flex items-center justify-between mb-2">${posBadge(p.position)}
@@ -151,67 +183,73 @@ function render() {
     </section>
 
     <section class="bg-panel border border-edge rounded-xl overflow-hidden">
-      <div class="flex flex-wrap gap-3 p-4 border-b border-edge items-center">
+      <div class="flex flex-col sm:flex-row sm:flex-wrap gap-3 p-4 border-b border-edge items-center">
         <input id="search" type="search" placeholder="Search player or team…" value="${esc(state.search)}"
-          class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-56 focus:outline-none focus:border-emerald-500/60" />
-        <select id="position" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500/60">
+          class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-56 focus:outline-none focus:border-emerald-500/60" />
+        <select id="position" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-auto focus:outline-none focus:border-emerald-500/60">
           ${["ALL", "GKP", "DEF", "MID", "FWD"].map((p) => `<option value="${p}" ${state.position === p ? "selected" : ""}>${p === "ALL" ? "All positions" : p}</option>`).join("")}
         </select>
-        <select id="sort" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500/60">
+        <select id="sort" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-auto focus:outline-none focus:border-emerald-500/60">
           <option value="expected_points" ${state.sort === "expected_points" ? "selected" : ""}>Sort: expected points</option>
           <option value="predicted_points" ${state.sort === "predicted_points" ? "selected" : ""}>Sort: predicted points</option>
           <option value="points_per_million" ${state.sort === "points_per_million" ? "selected" : ""}>Sort: points per £m</option>
           <option value="ownership" ${state.sort === "ownership" ? "selected" : ""}>Sort: ownership</option>
           <option value="price" ${state.sort === "price" ? "selected" : ""}>Sort: price</option>
         </select>
-        <label class="flex items-center gap-2 text-sm text-slate-400 cursor-pointer select-none">
+        <label class="flex w-full sm:w-auto items-center gap-2 text-sm text-slate-400 cursor-pointer select-none">
           <input id="hide-unavailable" type="checkbox" ${state.hideUnavailable ? "checked" : ""} class="accent-emerald-500" />
           Hide &lt;50% availability
         </label>
-        <span class="ml-auto text-xs text-slate-500">${players.length} players</span>
+        <span class="w-full text-right sm:w-auto sm:ml-auto text-xs text-slate-500">${players.length} players</span>
       </div>
 
-      <div class="overflow-x-auto">
+      <div class="md:hidden px-4 py-2 text-[11px] text-slate-400">Tap a player for full raw stats and model inputs.</div>
+
+      <div class="overflow-x-visible md:overflow-x-auto">
         <table class="w-full text-sm">
           <thead>
             <tr class="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-edge">
-              <th class="px-4 py-3">#</th>
-              <th class="px-4 py-3">Player</th>
-              <th class="px-4 py-3">Fixture</th>
-              <th class="px-4 py-3 text-right">£m</th>
-              <th class="px-4 py-3 text-right">Own%</th>
-              <th class="px-4 py-3 text-right">Min(3)</th>
-              <th class="px-4 py-3 text-right">Pts(3)</th>
-              <th class="px-4 py-3 text-right">xG(5)</th>
-              <th class="px-4 py-3 text-right">xGB</th>
-              <th class="px-4 py-3 text-right">LGB</th>
-              <th class="px-4 py-3 text-right">Pred</th>
-              <th class="px-4 py-3 text-right">Expected</th>
+              ${helpHeader("#", "rank")}
+              ${helpHeader("Player", "player", false, true)}
+              ${helpHeader("Fixture", "fixture")}
+              ${helpHeader("£m", "price", true)}
+              ${helpHeader("Own%", "ownership", true)}
+              ${helpHeader("Min(3)", "minutes", true)}
+              ${helpHeader("Pts(3)", "points", true)}
+              ${helpHeader("xG(5)", "xg", true)}
+              ${helpHeader("xGB", "xgb", true)}
+              ${helpHeader("LGB", "lgb", true)}
+              ${helpHeader("Pred", "predicted", true)}
+              ${helpHeader("Expected", "expected", true, true)}
             </tr>
           </thead>
           <tbody>
             ${players.slice(0, 100).map((p, i) => `
               <tr data-player="${p.id}" class="player-row border-b border-edge/60 hover:bg-white/[0.03] cursor-pointer ${availability(p) < 1 ? "opacity-60" : ""}">
-                <td class="px-4 py-2.5 text-slate-500 text-xs">${i + 1}</td>
-                <td class="px-4 py-2.5">
-                  <div class="flex items-center gap-2">
-                    ${posBadge(p.position)}
-                    <div>
-                      <div class="font-semibold text-white">${esc(p.name)}${p.news ? ` <span class="text-amber-400" title="${esc(p.news)}">⚠</span>` : ""}</div>
+                <td class="hidden md:table-cell px-4 py-2.5 text-slate-500 text-xs">${i + 1}</td>
+                <td class="align-top md:align-middle px-2 py-3 sm:px-4 sm:py-2.5">
+                  <div class="flex items-start md:items-center gap-2">
+                    <div class="pt-0.5 md:pt-0">${posBadge(p.position)}</div>
+                    <div class="min-w-0">
+                      <div class="font-semibold text-white break-words">${esc(p.name)}${p.news ? ` <span class="text-amber-400" title="${esc(p.news)}">⚠</span>` : ""}</div>
                       <div class="text-[11px] text-slate-500">${esc(p.team)}</div>
+                      <div class="md:hidden mt-1 text-[11px] text-slate-400">${fixtureCell(p)}</div>
+                      <div class="md:hidden mt-1 text-[11px] text-slate-400">£${fmt(p.price)}m · ${fmt(p.ownership)}% owned</div>
+                      <div class="md:hidden mt-1 text-[11px] text-slate-400">Min(3) ${fmt(p.form.minutes_last3_avg, 0)} · Pts(3) ${fmt(p.form.points_last3_avg)} · xG(5) ${fmt(p.form.xg_last5)}</div>
+                      <div class="md:hidden mt-1 text-[11px] text-slate-400">XGB ${fmt(p.xgb_points)} · LGB ${fmt(p.lgb_points)} · Pred <span class="text-slate-300">${fmt(p.predicted_points)}</span></div>
                     </div>
                   </div>
                 </td>
-                <td class="px-4 py-2.5 text-xs whitespace-nowrap">${fixtureCell(p)}</td>
-                <td class="px-4 py-2.5 text-right text-slate-300">${fmt(p.price)}</td>
-                <td class="px-4 py-2.5 text-right text-slate-400">${fmt(p.ownership)}</td>
-                <td class="px-4 py-2.5 text-right text-slate-400">${fmt(p.form.minutes_last3_avg, 0)}</td>
-                <td class="px-4 py-2.5 text-right text-slate-400">${fmt(p.form.points_last3_avg)}</td>
-                <td class="px-4 py-2.5 text-right text-slate-400">${fmt(p.form.xg_last5)}</td>
-                <td class="px-4 py-2.5 text-right text-slate-500">${fmt(p.xgb_points)}</td>
-                <td class="px-4 py-2.5 text-right text-slate-500">${fmt(p.lgb_points)}</td>
-                <td class="px-4 py-2.5 text-right font-semibold text-slate-200">${fmt(p.predicted_points)}</td>
-                <td class="px-4 py-2.5 text-right font-black text-emerald-400">${fmt(p.expected_points)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-xs whitespace-nowrap">${fixtureCell(p)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-300">${fmt(p.price)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-400">${fmt(p.ownership)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-400">${fmt(p.form.minutes_last3_avg, 0)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-400">${fmt(p.form.points_last3_avg)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-400">${fmt(p.form.xg_last5)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-500">${fmt(p.xgb_points)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-500">${fmt(p.lgb_points)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-right font-semibold text-slate-200">${fmt(p.predicted_points)}</td>
+                <td class="align-top md:align-middle px-2 py-3 sm:px-4 sm:py-2.5 text-right font-black text-emerald-400">${fmt(p.expected_points)}</td>
               </tr>`).join("")}
           </tbody>
         </table>
