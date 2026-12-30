@@ -51,6 +51,61 @@ func TestCompletedMatchesExcludesUnfinishedFixtures(t *testing.T) {
 	}
 }
 
+func TestCompletedMatchesIncludesProvisionallyFinishedFixtures(t *testing.T) {
+	fixtures := map[int]fpl.Fixture{
+		100: {ID: 100, FinishedProvisional: true},
+	}
+	matches := []fpl.MatchRow{{Fixture: 100, Round: 18}}
+
+	completed := completedMatches(matches, fixtures)
+	if len(completed) != 1 || completed[0].Round != 18 {
+		t.Fatalf("got %v, want the provisionally finished round 18 match", completed)
+	}
+}
+
+func TestGameweekCompletionIncludesProvisionalFixtures(t *testing.T) {
+	events := gameweekTestEvents()
+	gw18 := 18
+	gw19 := 19
+	fixtures := []fpl.Fixture{
+		{ID: 100, Event: &gw18, FinishedProvisional: true},
+		{ID: 101, Event: &gw18, Finished: true},
+		{ID: 102, Event: &gw19, FinishedProvisional: true},
+		{ID: 103, Event: &gw19},
+	}
+
+	completedEvents := gameweeksWithFixtureCompletion(events, fixtures)
+	last := lastCompletedGameweek(completedEvents)
+	if last == nil || last.ID != 18 {
+		t.Fatalf("lastCompletedGameweek = %v, want GW18", last)
+	}
+	excluded := excludedGameweeks(completedEvents, 18, 20)
+	if len(excluded) != 1 || excluded[0] != 19 {
+		t.Errorf("excludedGameweeks = %v, want [19]", excluded)
+	}
+	if events[1].Finished {
+		t.Error("gameweeksWithFixtureCompletion mutated its input")
+	}
+}
+
+func TestBuildTeamTimelinesIncludesProvisionallyFinishedFixtures(t *testing.T) {
+	gw18 := 18
+	kickoff := time.Date(2026, 12, 30, 19, 30, 0, 0, time.UTC)
+	homeScore, awayScore := 2, 1
+	fixtures := []fpl.Fixture{
+		{
+			ID: 100, Event: &gw18, TeamH: 1, TeamA: 2,
+			TeamHScore: &homeScore, TeamAScore: &awayScore,
+			KickoffTime: &kickoff, FinishedProvisional: true,
+		},
+	}
+
+	timelines := buildTeamTimelines(&fpl.Bootstrap{}, fixtures, nil)
+	if len(timelines[1]) != 1 || len(timelines[2]) != 1 {
+		t.Fatalf("got home/away timeline lengths %d/%d, want 1/1", len(timelines[1]), len(timelines[2]))
+	}
+}
+
 func TestChanceOfPlayingForGameweek(t *testing.T) {
 	thisRound, nextRound := 25, 75
 	element := fpl.Element{

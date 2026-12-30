@@ -90,16 +90,17 @@ type Bootstrap struct {
 }
 
 type Fixture struct {
-	ID              int        `json:"id"`
-	Event           *int       `json:"event"`
-	TeamH           int        `json:"team_h"`
-	TeamA           int        `json:"team_a"`
-	TeamHScore      *int       `json:"team_h_score"`
-	TeamAScore      *int       `json:"team_a_score"`
-	TeamHDifficulty int        `json:"team_h_difficulty"`
-	TeamADifficulty int        `json:"team_a_difficulty"`
-	KickoffTime     *time.Time `json:"kickoff_time"`
-	Finished        bool       `json:"finished"`
+	ID                  int        `json:"id"`
+	Event               *int       `json:"event"`
+	TeamH               int        `json:"team_h"`
+	TeamA               int        `json:"team_a"`
+	TeamHScore          *int       `json:"team_h_score"`
+	TeamAScore          *int       `json:"team_a_score"`
+	TeamHDifficulty     int        `json:"team_h_difficulty"`
+	TeamADifficulty     int        `json:"team_a_difficulty"`
+	KickoffTime         *time.Time `json:"kickoff_time"`
+	Finished            bool       `json:"finished"`
+	FinishedProvisional bool       `json:"finished_provisional"`
 }
 
 // MatchRow is one played match for one player. Season is empty for rows from

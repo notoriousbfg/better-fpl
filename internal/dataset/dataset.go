@@ -207,12 +207,13 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 		posByID[pt.ID] = pt
 	}
 
-	gw := targetGameweek(bs.Events, time.Now().UTC())
+	events := gameweeksWithFixtureCompletion(bs.Events, fixtures)
+	gw := targetGameweek(events, time.Now().UTC())
 	if gw == nil {
 		return nil, fmt.Errorf("no upcoming gameweek with a future deadline")
 	}
-	currentID := currentGameweekID(bs.Events)
-	horizon := horizonGameweeks(bs.Events, gw.ID, 3)
+	currentID := currentGameweekID(events)
+	horizon := horizonGameweeks(events, gw.ID, 3)
 	timelines := buildTeamTimelines(bs, fixtures, summaries)
 	historicalSeasons, err := historical.Load(dataDir)
 	if err != nil {
@@ -226,7 +227,7 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 
 	dataThroughID := 0
 	dataThroughName := ""
-	if last := lastCompletedGameweek(bs.Events); last != nil {
+	if last := lastCompletedGameweek(events); last != nil {
 		dataThroughID = last.ID
 		dataThroughName = last.Name
 	}
@@ -242,7 +243,7 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 			Deadline:              gw.DeadlineTime.Format("2006-01-02T15:04:05Z"),
 			DataThroughID:         dataThroughID,
 			DataThroughName:       dataThroughName,
-			ExcludedGameweeks:     excludedGameweeks(bs.Events, dataThroughID, gw.ID),
+			ExcludedGameweeks:     excludedGameweeks(events, dataThroughID, gw.ID),
 			AvailabilityThroughID: availabilityThroughID,
 			HorizonEndID:          horizon[len(horizon)-1].ID,
 		},
@@ -370,6 +371,35 @@ func horizonGameweeks(events []fpl.Event, targetID, count int) []fpl.Event {
 	return horizon
 }
 
+// gameweeksWithFixtureCompletion marks an event finished when all its fixtures
+// have been played, including fixtures whose results are still provisional.
+func gameweeksWithFixtureCompletion(events []fpl.Event, fixtures []fpl.Fixture) []fpl.Event {
+	hasFixtures := make(map[int]bool)
+	allCompleted := make(map[int]bool)
+	for _, fixture := range fixtures {
+		if fixture.Event == nil {
+			continue
+		}
+		id := *fixture.Event
+		if !hasFixtures[id] {
+			hasFixtures[id] = true
+			allCompleted[id] = true
+		}
+		if !fixtureCompleted(fixture) {
+			allCompleted[id] = false
+		}
+	}
+
+	completedEvents := append([]fpl.Event(nil), events...)
+	for i := range completedEvents {
+		id := completedEvents[i].ID
+		if hasFixtures[id] && allCompleted[id] {
+			completedEvents[i].Finished = true
+		}
+	}
+	return completedEvents
+}
+
 // targetGameweek returns the earliest unfinished event whose deadline is
 // still in the future. A past-deadline event is skipped even when its matches
 // have not finished, since the site is intended for pre-deadline decisions.
@@ -419,13 +449,19 @@ func excludedGameweeks(events []fpl.Event, throughID, targetID int) []int {
 	return excluded
 }
 
-// completedMatches excludes unfinished and unknown fixtures from both training
+// fixtureCompleted reports whether a fixture has been played, including
+// results the API marks provisional while it finalizes the gameweek.
+func fixtureCompleted(fixture fpl.Fixture) bool {
+	return fixture.Finished || fixture.FinishedProvisional
+}
+
+// completedMatches excludes unplayed and unknown fixtures from both training
 // rows and prediction form, preventing unplayed matches becoming zero rows.
 func completedMatches(matches []fpl.MatchRow, fixtures map[int]fpl.Fixture) []fpl.MatchRow {
 	completed := make([]fpl.MatchRow, 0, len(matches))
 	for _, match := range matches {
 		fixture, ok := fixtures[match.Fixture]
-		if ok && fixture.Finished {
+		if ok && fixtureCompleted(fixture) {
 			completed = append(completed, match)
 		}
 	}
@@ -540,7 +576,7 @@ type teamMatch struct {
 }
 
 // buildTeamTimelines assembles a chronological match list per team from
-// finished fixtures, with team xG aggregated from the per-player summaries.
+// completed fixtures, with team xG aggregated from the per-player summaries.
 func buildTeamTimelines(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Summary) map[int][]teamMatch {
 	teamByElement := make(map[int]int, len(bs.Elements))
 	for _, el := range bs.Elements {
@@ -562,7 +598,7 @@ func buildTeamTimelines(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map
 
 	timelines := make(map[int][]teamMatch, len(bs.Teams))
 	for _, f := range fixtures {
-		if f.Event == nil || !f.Finished || f.TeamHScore == nil || f.TeamAScore == nil || f.KickoffTime == nil {
+		if f.Event == nil || !fixtureCompleted(f) || f.TeamHScore == nil || f.TeamAScore == nil || f.KickoffTime == nil {
 			continue
 		}
 		h, a := *f.TeamHScore, *f.TeamAScore

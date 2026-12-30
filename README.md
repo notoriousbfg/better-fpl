@@ -98,8 +98,9 @@ Or run the whole thing (after training once): `make pipeline`.
   points per player-match; individual gameweeks are noisy. Treat rankings as
   a signal, not gospel.
 - The target is the earliest unfinished gameweek with a future deadline.
-  Fixtures not marked finished are excluded from training and rolling features;
-  the site displays any skipped gameweeks rather than treating them as played.
+  Fixtures marked neither finished nor provisionally finished are excluded from
+  training and rolling features; the site displays any skipped gameweeks rather
+  than treating them as played.
 - The prediction horizon is the target plus the following two gameweeks,
   shortened at season end. Each week reuses the current completed form with every
   fixture; it is not a recursive simulation of future form. The 3W averages divide
