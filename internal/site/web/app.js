@@ -26,14 +26,15 @@ const COLUMN_HELP = {
   xgb: "Points predicted by the XGBoost model for the next fixture.",
   lgb: "Points predicted by the LightGBM model for the next fixture.",
   predicted: "The ensemble prediction: the simple average of the XGBoost and LightGBM predictions.",
-  expected: "Predicted points multiplied by the player's chance of playing, floored at zero. This drives the default ranking; players below 100% availability are faded. If no probability is published for the target round, availability falls back to FPL player status.",
+  threeWeek: "Sum of ensemble predicted points for the target gameweek and the following two. Current completed form is reused with each week's fixture; blank weeks score zero and double gameweeks count one fixture.",
+  expected: "Predicted points multiplied by the player's chance of playing, floored at zero. Players below 100% availability are faded. If no probability is published for the target round, availability falls back to FPL player status.",
 };
 
 let DATA = null;
 let state = {
   search: "",
   position: "ALL",
-  sort: "expected_points",
+  sort: "three_week_predicted",
   hideUnavailable: true,
 };
 
@@ -99,8 +100,10 @@ function dataWarnings(gw) {
     const label = excluded.map((id) => `GW${id}`).join(", ");
     warnings.push(`Form data is complete through ${gw.data_through_name || "the last completed gameweek"}. ${label} ${excluded.length === 1 ? "is" : "are"} unfinished and excluded from training and rolling features.`);
   }
-  if (gw.availability_through_id > 0 && gw.id > gw.availability_through_id) {
-    warnings.push(`Availability probabilities are published only through GW${gw.availability_through_id}; expected points for this target use FPL player status.`);
+  const horizonEnd = gw.horizon_end_id || gw.id;
+  if (gw.availability_through_id > 0 && horizonEnd > gw.availability_through_id) {
+    const rounds = horizonEnd === gw.id ? `GW${gw.id}` : `GW${gw.id}–GW${horizonEnd}`;
+    warnings.push(`Availability probabilities are published only through GW${gw.availability_through_id}; expected points for ${rounds} use FPL player status when no round-specific probability is available.`);
   }
   if (warnings.length === 0) return "";
   return `<div class="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-300">${warnings.map((warning) => `<p>${esc(warning)}</p>`).join("")}</div>`;
@@ -205,6 +208,7 @@ function render() {
           ${["ALL", "GKP", "DEF", "MID", "FWD"].map((p) => `<option value="${p}" ${state.position === p ? "selected" : ""}>${p === "ALL" ? "All positions" : p}</option>`).join("")}
         </select>
         <select id="sort" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-auto focus:outline-none focus:border-emerald-500/60">
+          <option value="three_week_predicted" ${state.sort === "three_week_predicted" ? "selected" : ""}>Sort: 3-week predicted</option>
           <option value="expected_points" ${state.sort === "expected_points" ? "selected" : ""}>Sort: expected points</option>
           <option value="predicted_points" ${state.sort === "predicted_points" ? "selected" : ""}>Sort: predicted points</option>
           <option value="points_per_million" ${state.sort === "points_per_million" ? "selected" : ""}>Sort: points per £m</option>
@@ -235,6 +239,7 @@ function render() {
               ${helpHeader("xGB", "xgb", true)}
               ${helpHeader("LGB", "lgb", true)}
               ${helpHeader("Pred", "predicted", true)}
+              ${helpHeader("3W Pred", "threeWeek", true)}
               ${helpHeader("Expected", "expected", true, true)}
             </tr>
           </thead>
@@ -252,6 +257,7 @@ function render() {
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">£${fmt(p.price)}m · ${fmt(p.ownership)}% owned</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">Min(3) ${fmt(p.form.minutes_last3_avg, 0)} · Pts(3) ${fmt(p.form.points_last3_avg)} · xG(5) ${fmt(p.form.xg_last5)}</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">XGB ${fmt(p.xgb_points)} · LGB ${fmt(p.lgb_points)} · Pred <span class="text-slate-300">${fmt(p.predicted_points)}</span></div>
+                      <div class="md:hidden mt-1 text-[11px] text-slate-400">3W Pred <span class="text-emerald-300 font-semibold">${fmt(p.three_week_predicted)}</span></div>
                     </div>
                   </div>
                 </td>
@@ -264,6 +270,7 @@ function render() {
                 <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-500">${fmt(p.xgb_points)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-500">${fmt(p.lgb_points)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right font-semibold text-slate-200">${fmt(p.predicted_points)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-right font-semibold text-emerald-300">${fmt(p.three_week_predicted)}</td>
                 <td class="align-top md:align-middle px-2 py-3 sm:px-4 sm:py-2.5 text-right font-black text-emerald-400">${fmt(p.expected_points)}</td>
               </tr>`).join("")}
           </tbody>
@@ -275,7 +282,8 @@ function render() {
     <footer class="mt-8 text-xs text-slate-600 leading-relaxed">
       <p>Predicted points = average of XGBoost and LightGBM models trained on raw per-match player data
       (minutes, xG, xA, BPS, creativity, influence, threat) from the ${model.seasons ? esc(model.seasons.join(", ")) : "recent"} season(s).
-      Expected points = predicted × chance of playing. Fixture difficulty ratings (FDR) from the official FPL API.</p>
+      Expected points = predicted × chance of playing. 3W Pred sums the ensemble over the target and next two gameweeks
+      (one fixture per week; blank weeks score zero). Fixture difficulty ratings (FDR) from the official FPL API.</p>
       <p class="mt-1">Holdout MAE ≈ ${fmt(model.blend?.mae, 2)} pts/player-match. Models are probabilistic — not fantasy advice guarantees. Data: fantasy.premierleague.com.</p>
     </footer>
   `;
@@ -327,6 +335,16 @@ function openDrawer(id) {
     ["Season minutes", fmt(f.season_minutes, 0)],
   ];
 
+  const horizonWeeks = [
+    {
+      name: DATA.gameweek.name,
+      fixture: p.fixture,
+      predicted_points: p.predicted_points,
+      expected_points: p.expected_points,
+    },
+    ...(p.additional_weeks || []),
+  ];
+
   const panel = document.getElementById("drawer-panel");
   panel.innerHTML = `
     <div class="flex items-start justify-between mb-1">
@@ -357,6 +375,30 @@ function openDrawer(id) {
       <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Next fixture</div>
       <div class="bg-pitch rounded-lg p-3 border border-edge">${fixtureCell(p)}
         ${p.fixture && p.fixture.kickoff ? `<span class="text-xs text-slate-500 ml-2">${esc(new Date(p.fixture.kickoff).toUTCString())}</span>` : ""}</div>
+    </div>
+
+    <div class="mt-5 text-sm">
+      <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">3-week prediction horizon</div>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
+          <div class="text-lg font-black text-emerald-400">${fmt(p.three_week_predicted)}</div>
+          <div class="text-[10px] uppercase tracking-wide text-slate-500 mt-1">3W predicted</div>
+        </div>
+        <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
+          <div class="text-lg font-black text-white">${fmt(p.three_week_expected)}</div>
+          <div class="text-[10px] uppercase tracking-wide text-slate-500 mt-1">3W expected</div>
+        </div>
+      </div>
+      <div class="mt-2 bg-pitch rounded-lg border border-edge divide-y divide-edge/60">
+        ${horizonWeeks.map((w) => `<div class="px-3 py-2">
+          <div class="flex items-center justify-between gap-3 text-xs">
+            <span class="text-slate-300 font-medium">${esc(w.name)}</span>
+            <span class="text-slate-200 tabular-nums">${fmt(w.predicted_points)} pred · ${fmt(w.expected_points)} exp</span>
+          </div>
+          <div class="text-[11px] text-slate-500 mt-1">${fixtureCell(w)}</div>
+        </div>`).join("")}
+      </div>
+      <p class="mt-2 text-[11px] leading-relaxed text-slate-500">Up to three gameweeks; current completed form is reused with each week's fixture. Blank weeks score zero; double gameweeks count one fixture only.</p>
     </div>
 
     <div class="mt-5 text-sm">

@@ -30,37 +30,77 @@ func (f NFloat) MarshalJSON() ([]byte, error) {
 // Player is one prediction output row for the site.
 type Player struct {
 	dataset.PlayerInfo
-	Fixture          *dataset.FixtureInfo `json:"fixture"`
+	Fixture *dataset.FixtureInfo `json:"fixture"`
 	model.Prediction
-	ExpectedPoints   float64 `json:"expected_points"`
-	PointsPerMillion float64 `json:"points_per_million"`
-	Form             Form    `json:"form"`
-	FeatureValues    map[string]NFloat `json:"features"`
+	ExpectedPoints     float64           `json:"expected_points"`
+	PointsPerMillion   float64           `json:"points_per_million"`
+	ThreeWeekPredicted float64           `json:"three_week_predicted"`
+	ThreeWeekExpected  float64           `json:"three_week_expected"`
+	AdditionalWeeks    []WeekPrediction  `json:"additional_weeks,omitempty"`
+	Form               Form              `json:"form"`
+	FeatureValues      map[string]NFloat `json:"features"`
+}
+
+// WeekPrediction is one gameweek in the three-week prediction horizon.
+type WeekPrediction struct {
+	ID      int                  `json:"id"`
+	Name    string               `json:"name"`
+	Fixture *dataset.FixtureInfo `json:"fixture"`
+	model.Prediction
+	ExpectedPoints float64 `json:"expected_points"`
 }
 
 // Form is a small human-readable slice of the raw recent data behind the
 // prediction, for display in the UI.
 type Form struct {
-	MinutesLast3Avg  NFloat `json:"minutes_last3_avg"`
-	PointsLast3Avg   NFloat `json:"points_last3_avg"`
-	XGLast5          NFloat `json:"xg_last5"`
-	XALast5          NFloat `json:"xa_last5"`
-	StartsLast5      NFloat `json:"starts_last5"`
-	GoalsP90         NFloat `json:"goals_p90"`
-	AssistsP90       NFloat `json:"assists_p90"`
-	XGP90            NFloat `json:"xg_p90"`
-	XAP90            NFloat `json:"xa_p90"`
-	BPSP90           NFloat `json:"bps_p90"`
-	SeasonApps       NFloat `json:"season_apps"`
+	MinutesLast3Avg NFloat `json:"minutes_last3_avg"`
+	PointsLast3Avg  NFloat `json:"points_last3_avg"`
+	XGLast5         NFloat `json:"xg_last5"`
+	XALast5         NFloat `json:"xa_last5"`
+	StartsLast5     NFloat `json:"starts_last5"`
+	GoalsP90        NFloat `json:"goals_p90"`
+	AssistsP90      NFloat `json:"assists_p90"`
+	XGP90           NFloat `json:"xg_p90"`
+	XAP90           NFloat `json:"xa_p90"`
+	BPSP90          NFloat `json:"bps_p90"`
+	SeasonApps      NFloat `json:"season_apps"`
 }
 
 // Output is the site's data.json payload.
 type Output struct {
-	GeneratedAt string        `json:"generated_at"`
+	GeneratedAt string           `json:"generated_at"`
 	Gameweek    dataset.Gameweek `json:"gameweek"`
-	Features    []string      `json:"feature_names"`
-	Model       *model.Meta   `json:"model"`
-	Players     []Player      `json:"players"`
+	Features    []string         `json:"feature_names"`
+	Model       *model.Meta      `json:"model"`
+	Players     []Player         `json:"players"`
+}
+
+func availability(status string, chanceOfPlaying *int) float64 {
+	if chanceOfPlaying != nil {
+		return float64(*chanceOfPlaying) / 100
+	}
+	if status != "" && status != "a" {
+		return 0
+	}
+	return 1
+}
+
+func predictionForFixture(fixture *dataset.FixtureInfo, prediction model.Prediction) model.Prediction {
+	if fixture == nil || fixture.IsBlank {
+		return model.Prediction{}
+	}
+	return prediction
+}
+
+func expectedPoints(prediction model.Prediction, fixture *dataset.FixtureInfo, chance float64) float64 {
+	if fixture == nil || fixture.IsBlank {
+		return 0
+	}
+	expected := prediction.Blend * chance
+	if expected < 0 {
+		return 0
+	}
+	return expected
 }
 
 // Run loads data/predict.json, scores every player with both models and
@@ -112,31 +152,37 @@ func Run(dataDir, modelsDir string) (*Output, error) {
 	}
 
 	for _, p := range input.Players {
-		pred := ens.Predict([]float64(p.Features))
-		chance := 1.0
-		if p.Player.ChanceOfPlaying != nil {
-			chance = float64(*p.Player.ChanceOfPlaying) / 100
-		}
-		if p.Player.Status != "" && p.Player.Status != "a" {
-			// d (doubtful), i (injured), s (suspended), u (unavailable)
-			if p.Player.ChanceOfPlaying == nil {
-				chance = 0
-			}
-		}
-		expected := pred.Blend * chance
-		if expected < 0 {
-			expected = 0
+		pred := predictionForFixture(p.Fixture, ens.Predict([]float64(p.Features)))
+		expected := expectedPoints(pred, p.Fixture, availability(p.Player.Status, p.Player.ChanceOfPlaying))
+		threePredicted := pred.Blend
+		threeExpected := expected
+		additional := make([]WeekPrediction, 0, len(p.AdditionalWeeks))
+		for _, week := range p.AdditionalWeeks {
+			weekPred := predictionForFixture(week.Fixture, ens.Predict([]float64(week.Features)))
+			weekExpected := expectedPoints(weekPred, week.Fixture, availability(p.Player.Status, week.ChanceOfPlaying))
+			threePredicted += weekPred.Blend
+			threeExpected += weekExpected
+			additional = append(additional, WeekPrediction{
+				ID:             week.ID,
+				Name:           week.Name,
+				Fixture:        week.Fixture,
+				Prediction:     weekPred,
+				ExpectedPoints: weekExpected,
+			})
 		}
 		ppm := 0.0
 		if p.Player.Price > 0 {
 			ppm = pred.Blend / p.Player.Price
 		}
 		out.Players = append(out.Players, Player{
-			PlayerInfo:  p.Player,
-			Fixture:     p.Fixture,
-			Prediction:  pred,
-			ExpectedPoints: expected,
-			PointsPerMillion: ppm,
+			PlayerInfo:         p.Player,
+			Fixture:            p.Fixture,
+			Prediction:         pred,
+			ExpectedPoints:     expected,
+			PointsPerMillion:   ppm,
+			ThreeWeekPredicted: threePredicted,
+			ThreeWeekExpected:  threeExpected,
+			AdditionalWeeks:    additional,
 			Form: Form{
 				MinutesLast3Avg: NFloat(get(p.Features, "minutes_last3_avg")),
 				PointsLast3Avg:  NFloat(get(p.Features, "points_last3_avg")),

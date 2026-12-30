@@ -1,7 +1,8 @@
 # Better FPL
 
 Machine-learning predictions of Fantasy Premier League player points for the
-next gameweek, published as a static GitHub Pages site.
+next gameweek and a three-gameweek outlook, published as a static GitHub Pages
+site.
 
 Unlike heuristic tools that lean on the FPL API's own aggregated signals
 (form, ICT index, ep_next), this project trains **XGBoost** and **LightGBM**
@@ -61,9 +62,12 @@ input. The historical mirror retains later FDR snapshots rather than
 point-in-time ratings, while the derived difficulty features use only data
 available before each match.
 
-The site shows predicted points per model, the 50/50 ensemble blend, and
-**expected points** (blend × chance of playing), with search, position/sort
-filters and a detail drawer showing every raw model input per player.
+The site shows predicted points per model, the 50/50 ensemble blend,
+**3-week predicted points** (the blend summed over the target and following two
+gameweeks, and the default sort), and **expected points** (blend × chance of
+playing). Search, position/sort filters and a detail drawer expose every raw
+model input, availability-adjusted 3-week expected points and a weekly
+breakdown.
 
 ## Usage
 
@@ -74,7 +78,7 @@ make dataset    # build data/train.csv + data/predict.json
 make train      # Python: train + export both models (needs training/.venv)
 make predict    # Go inference -> data/predictions.json
 make site       # render static site -> public/
-make verify     # assert Go inference == native XGBoost/LightGBM
+make verify     # check Go inference against native libraries + 3-week sums
 make serve      # preview at http://localhost:8080
 ```
 
@@ -95,12 +99,17 @@ Or run the whole thing (after training once): `make pipeline`.
 - The target is the earliest unfinished gameweek with a future deadline.
   Fixtures not marked finished are excluded from training and rolling features;
   the site displays any skipped gameweeks rather than treating them as played.
+- The prediction horizon is the target plus the following two gameweeks,
+  shortened at season end. Each week reuses the current completed form with
+  that week's fixture; it is not a recursive simulation of future form.
 - Availability probabilities are used only for the API's current/next rounds.
-  For later targets, expected points fall back to FPL player status and the site
-  displays a warning instead of reusing another round's probability.
-- Blank gameweeks: players with no fixture get NaN context features and are
-  flagged on the site. Double gameweeks are flagged (2x) but predicted for a
-  single fixture in v1.
+  For later target or horizon rounds, expected points fall back to FPL player
+  status and the site displays a warning instead of reusing another round's
+  probability.
+- Blank gameweeks: players with no fixture get NaN context features, score zero
+  for that week and are flagged on the site. Double gameweeks are flagged (2x)
+  but predicted for a single fixture per week in v1, so 3-week totals do not
+  count both matches.
 - The FPL API is unofficial and unauthenticated; scrape politely (the client
   is rate-limited to ~6 concurrent requests).
 - Historical rows come from `vaastav/Fantasy-Premier-League`. Its license
