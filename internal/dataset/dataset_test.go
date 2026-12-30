@@ -103,3 +103,43 @@ func assertFeature(t *testing.T, row TrainRow, name string, want float64) {
 		t.Errorf("round %d %s = %v, want %v", row.Round, name, got, want)
 	}
 }
+
+func TestPredictionFixturesIncludesDoubleGameweek(t *testing.T) {
+	event := 19
+	early := time.Date(2027, 1, 2, 15, 0, 0, 0, time.UTC)
+	late := early.Add(2 * time.Hour)
+	fixtures := []fpl.Fixture{
+		{ID: 2, Event: &event, TeamH: 2, TeamA: 1, TeamADifficulty: 4, KickoffTime: &late},
+		{ID: 1, Event: &event, TeamH: 1, TeamA: 3, TeamHDifficulty: 2, KickoffTime: &early},
+		{ID: 3, Event: &event, TeamH: 2, TeamA: 3, KickoffTime: &early},
+	}
+	teams := map[int]fpl.Team{
+		1: {ShortName: "AAA"},
+		2: {ShortName: "BBB"},
+		3: {ShortName: "CCC"},
+	}
+
+	got := predictionFixtures(1, event, 3, fixtures, teams, nil, nil)
+	if len(got) != 2 {
+		t.Fatalf("got %d fixtures, want 2", len(got))
+	}
+	if got[0].Fixture.OpponentID != 3 || !got[0].Fixture.IsHome {
+		t.Errorf("first fixture = %+v, want home vs team 3", got[0].Fixture)
+	}
+	if got[1].Fixture.OpponentID != 2 || got[1].Fixture.IsHome {
+		t.Errorf("second fixture = %+v, want away vs team 2", got[1].Fixture)
+	}
+	for _, fixture := range got {
+		if !fixture.Fixture.IsDoubled {
+			t.Errorf("fixture %+v is not marked doubled", fixture.Fixture)
+		}
+	}
+	if got[0].Features[featureIndex(t, "is_home")] != 1 || got[1].Features[featureIndex(t, "is_home")] != 0 {
+		t.Errorf("home features do not match their fixtures")
+	}
+
+	blank := predictionFixtures(1, 20, 3, fixtures, teams, nil, nil)
+	if len(blank) != 1 || !blank[0].Fixture.IsBlank {
+		t.Fatalf("blank gameweek got %+v, want one blank fixture", blank)
+	}
+}

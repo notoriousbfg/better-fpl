@@ -17,24 +17,24 @@ const FDR_COLORS = {
 const COLUMN_HELP = {
   rank: "Rank in the currently selected sort order, starting at 1. Use the Sort menu to change the ordering.",
   player: "Position (GKP/DEF/MID/FWD), player name and club. A warning symbol indicates an injury or availability note from the FPL API.",
-  fixture: "Next opponent with (H)ome or (A)way and official FDR from 1 (easiest) to 5 (hardest). 2x marks a double gameweek; BLANK means no fixture. FDR is display context, not a model input.",
+  fixture: "First opponent with (H)ome or (A)way and official FDR from 1 (easiest) to 5 (hardest). 2x marks a double gameweek; the drawer lists every fixture. BLANK means no fixture. FDR is display context, not a model input.",
   price: "Current FPL price in millions of pounds.",
   ownership: "Percentage of all FPL managers who currently own the player.",
   minutes: "Average minutes across the last three recorded matches. Values near 90 suggest secure starts; low values can indicate rotation or limited appearances.",
   points: "Average actual FPL points across the last three recorded matches. This is observed recent form, not a model prediction.",
   xg: "Total expected goals (xG) across the last five matches. It estimates chance quality and shooting volume, independent of finishing luck.",
-  xgb: "Points predicted by the XGBoost model for the next fixture.",
-  lgb: "Points predicted by the LightGBM model for the next fixture.",
-  predicted: "The ensemble prediction: the simple average of the XGBoost and LightGBM predictions.",
-  threeWeek: "Sum of ensemble predicted points for the target gameweek and the following two. Current completed form is reused with each week's fixture; blank weeks score zero and double gameweeks count one fixture.",
-  expected: "Predicted points multiplied by the player's chance of playing, floored at zero. Players below 100% availability are faded. If no probability is published for the target round, availability falls back to FPL player status.",
+  xgb: "XGBoost points for the target gameweek, summed across every fixture in a double gameweek.",
+  lgb: "LightGBM points for the target gameweek, summed across every fixture in a double gameweek.",
+  predicted: "The ensemble prediction for the target gameweek: the XGBoost/LightGBM average for each fixture, summed across all fixtures that week.",
+  threeWeek: "Average ensemble predicted points per gameweek across the target and following two. Each week sums all its fixtures and reuses current completed form; blank weeks count as zero in the average.",
+  expected: "Predicted points multiplied by the player's chance of playing per fixture, floored at zero and summed for the target gameweek. This drives the default ranking; players below 100% availability are faded. If no probability is published for the target round, availability falls back to FPL player status.",
 };
 
 let DATA = null;
 let state = {
   search: "",
   position: "ALL",
-  sort: "three_week_predicted",
+  sort: "expected_points",
   hideUnavailable: true,
 };
 
@@ -125,6 +125,22 @@ function fixtureCell(p) {
   return `<span class="text-slate-300">${esc(p.fixture.opponent)}</span> <span class="text-slate-500">(${ha})</span> ${fdrBadge(p.fixture.fdr, false)}${dgw}`;
 }
 
+function fixtureDetails(week) {
+  const fixtures = week.fixtures || [{
+    fixture: week.fixture,
+    predicted_points: week.predicted_points,
+    expected_points: week.expected_points,
+  }];
+  const showPredictions = fixtures.length > 1;
+  return fixtures.map((f) => `<div class="flex items-start justify-between gap-3 py-1">
+    <div>
+      <div class="text-[11px] text-slate-500">${fixtureCell(f)}</div>
+      ${f.fixture && f.fixture.kickoff ? `<div class="text-[10px] text-slate-600 mt-0.5">${esc(new Date(f.fixture.kickoff).toUTCString())}</div>` : ""}
+    </div>
+    ${showPredictions ? `<span class="text-[11px] text-slate-400 tabular-nums whitespace-nowrap">${fmt(f.predicted_points)} pred · ${fmt(f.expected_points)} exp</span>` : ""}
+  </div>`).join("");
+}
+
 function helpHeader(label, key, right = false, mobile = false) {
   const help = COLUMN_HELP[key];
   const tooltipAlign = right ? "md:left-auto md:right-0" : "md:left-0 md:right-auto";
@@ -165,19 +181,19 @@ function render() {
       : "";
 
   document.getElementById("app").innerHTML = `
-    <header class="pt-8 pb-6">
+    <header class="pt-6 sm:pt-8 pb-6">
       <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 class="text-3xl font-black tracking-tight text-white">
             Better <span class="text-emerald-400">FPL</span>
           </h1>
-          <p class="text-slate-400 mt-1 text-sm">
+          <p class="text-slate-200 mt-1 text-sm">
             ${esc(gw.name)} predictions from raw player data — XGBoost + LightGBM ensemble
           </p>
         </div>
         <div class="text-left sm:text-right">
           <div class="text-sm font-semibold text-emerald-400">${esc(deadlineCountdown(gw.deadline))}</div>
-          <div class="text-xs text-slate-500 mt-1">generated ${esc(new Date(DATA.generated_at).toUTCString())}</div>
+          <div class="text-xs text-slate-300 mt-1">generated ${esc(new Date(DATA.generated_at).toUTCString())}</div>
         </div>
       </div>
       <div class="flex flex-wrap gap-2 mt-4">
@@ -191,7 +207,7 @@ function render() {
 
     <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
       ${picks.map((p) => `
-        <button data-player="${p.id}" class="player-card text-left bg-panel border border-edge rounded-xl p-4 hover:border-emerald-500/50 transition-colors">
+        <button data-player="${p.id}" class="player-card text-left bg-panel/40 border border-edge rounded-xl p-4 hover:border-emerald-500/50 transition-colors">
           <div class="flex items-center justify-between mb-2">${posBadge(p.position)}
             <span class="text-lg font-black text-emerald-400">${fmt(p.expected_points)}</span></div>
           <div class="font-bold text-white text-sm">${esc(p.name)}</div>
@@ -200,7 +216,7 @@ function render() {
         </button>`).join("")}
     </section>
 
-    <section class="bg-panel border border-edge rounded-xl overflow-hidden">
+    <section class="bg-panel/50 border border-edge rounded-xl overflow-hidden">
       <div class="flex flex-col sm:flex-row sm:flex-wrap gap-3 p-4 border-b border-edge items-center">
         <input id="search" type="search" placeholder="Search player or team…" value="${esc(state.search)}"
           class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-56 focus:outline-none focus:border-emerald-500/60" />
@@ -208,8 +224,8 @@ function render() {
           ${["ALL", "GKP", "DEF", "MID", "FWD"].map((p) => `<option value="${p}" ${state.position === p ? "selected" : ""}>${p === "ALL" ? "All positions" : p}</option>`).join("")}
         </select>
         <select id="sort" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-auto focus:outline-none focus:border-emerald-500/60">
-          <option value="three_week_predicted" ${state.sort === "three_week_predicted" ? "selected" : ""}>Sort: 3-week predicted</option>
           <option value="expected_points" ${state.sort === "expected_points" ? "selected" : ""}>Sort: expected points</option>
+          <option value="three_week_predicted" ${state.sort === "three_week_predicted" ? "selected" : ""}>Sort: 3-week average</option>
           <option value="predicted_points" ${state.sort === "predicted_points" ? "selected" : ""}>Sort: predicted points</option>
           <option value="points_per_million" ${state.sort === "points_per_million" ? "selected" : ""}>Sort: points per £m</option>
           <option value="ownership" ${state.sort === "ownership" ? "selected" : ""}>Sort: ownership</option>
@@ -239,7 +255,7 @@ function render() {
               ${helpHeader("xGB", "xgb", true)}
               ${helpHeader("LGB", "lgb", true)}
               ${helpHeader("Pred", "predicted", true)}
-              ${helpHeader("3W Pred", "threeWeek", true)}
+              ${helpHeader("3W Avg", "threeWeek", true)}
               ${helpHeader("Expected", "expected", true, true)}
             </tr>
           </thead>
@@ -257,7 +273,7 @@ function render() {
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">£${fmt(p.price)}m · ${fmt(p.ownership)}% owned</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">Min(3) ${fmt(p.form.minutes_last3_avg, 0)} · Pts(3) ${fmt(p.form.points_last3_avg)} · xG(5) ${fmt(p.form.xg_last5)}</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">XGB ${fmt(p.xgb_points)} · LGB ${fmt(p.lgb_points)} · Pred <span class="text-slate-300">${fmt(p.predicted_points)}</span></div>
-                      <div class="md:hidden mt-1 text-[11px] text-slate-400">3W Pred <span class="text-emerald-300 font-semibold">${fmt(p.three_week_predicted)}</span></div>
+                      <div class="md:hidden mt-1 text-[11px] text-slate-400">3W Avg <span class="text-emerald-300 font-semibold">${fmt(p.three_week_predicted)}</span></div>
                     </div>
                   </div>
                 </td>
@@ -282,8 +298,8 @@ function render() {
     <footer class="mt-8 text-xs text-slate-600 leading-relaxed">
       <p>Predicted points = average of XGBoost and LightGBM models trained on raw per-match player data
       (minutes, xG, xA, BPS, creativity, influence, threat) from the ${model.seasons ? esc(model.seasons.join(", ")) : "recent"} season(s).
-      Expected points = predicted × chance of playing. 3W Pred sums the ensemble over the target and next two gameweeks
-      (one fixture per week; blank weeks score zero). Fixture difficulty ratings (FDR) from the official FPL API.</p>
+      Expected points = predicted × chance of playing. 3W Avg is the mean weekly ensemble prediction over the target and next two gameweeks
+      (each week sums all fixtures; blank weeks count as zero). Fixture difficulty ratings (FDR) from the official FPL API.</p>
       <p class="mt-1">Holdout MAE ≈ ${fmt(model.blend?.mae, 2)} pts/player-match. Models are probabilistic — not fantasy advice guarantees. Data: fantasy.premierleague.com.</p>
     </footer>
   `;
@@ -339,6 +355,7 @@ function openDrawer(id) {
     {
       name: DATA.gameweek.name,
       fixture: p.fixture,
+      fixtures: p.fixtures,
       predicted_points: p.predicted_points,
       expected_points: p.expected_points,
     },
@@ -372,9 +389,8 @@ function openDrawer(id) {
     </div>
 
     <div class="mt-5 text-sm">
-      <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Next fixture</div>
-      <div class="bg-pitch rounded-lg p-3 border border-edge">${fixtureCell(p)}
-        ${p.fixture && p.fixture.kickoff ? `<span class="text-xs text-slate-500 ml-2">${esc(new Date(p.fixture.kickoff).toUTCString())}</span>` : ""}</div>
+      <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Target gameweek fixtures</div>
+      <div class="bg-pitch rounded-lg p-3 border border-edge">${fixtureDetails(p)}</div>
     </div>
 
     <div class="mt-5 text-sm">
@@ -382,11 +398,11 @@ function openDrawer(id) {
       <div class="grid grid-cols-2 gap-2">
         <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
           <div class="text-lg font-black text-emerald-400">${fmt(p.three_week_predicted)}</div>
-          <div class="text-[10px] uppercase tracking-wide text-slate-500 mt-1">3W predicted</div>
+          <div class="text-[10px] uppercase tracking-wide text-slate-500 mt-1">3W avg predicted</div>
         </div>
         <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
           <div class="text-lg font-black text-white">${fmt(p.three_week_expected)}</div>
-          <div class="text-[10px] uppercase tracking-wide text-slate-500 mt-1">3W expected</div>
+          <div class="text-[10px] uppercase tracking-wide text-slate-500 mt-1">3W avg expected</div>
         </div>
       </div>
       <div class="mt-2 bg-pitch rounded-lg border border-edge divide-y divide-edge/60">
@@ -395,21 +411,21 @@ function openDrawer(id) {
             <span class="text-slate-300 font-medium">${esc(w.name)}</span>
             <span class="text-slate-200 tabular-nums">${fmt(w.predicted_points)} pred · ${fmt(w.expected_points)} exp</span>
           </div>
-          <div class="text-[11px] text-slate-500 mt-1">${fixtureCell(w)}</div>
+          <div class="mt-1">${fixtureDetails(w)}</div>
         </div>`).join("")}
       </div>
-      <p class="mt-2 text-[11px] leading-relaxed text-slate-500">Up to three gameweeks; current completed form is reused with each week's fixture. Blank weeks score zero; double gameweeks count one fixture only.</p>
+      <p class="mt-2 text-[11px] leading-relaxed text-slate-500">Up to three gameweeks; current completed form is reused with each fixture. Double gameweeks sum all fixture predictions within the week; blank weeks count as zero in the average.</p>
     </div>
 
     <div class="mt-5 text-sm">
-      <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Model inputs (raw data)</div>
+      <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Model inputs (first target fixture)</div>
       <div class="bg-pitch rounded-lg border border-edge divide-y divide-edge/60">
         ${rows.map(([k, v]) => `<div class="flex justify-between px-3 py-1.5"><span class="text-slate-400">${k}</span><span class="text-slate-200 font-medium tabular-nums">${v}</span></div>`).join("")}
       </div>
     </div>
 
     <div class="mt-5 text-sm">
-      <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Per-model predictions</div>
+      <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Target GW per-model totals</div>
       <div class="grid grid-cols-2 gap-2">
         <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
           <div class="font-bold text-white">${fmt(p.xgb_points, 2)}</div>

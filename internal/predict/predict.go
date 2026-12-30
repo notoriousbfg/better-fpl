@@ -27,10 +27,12 @@ func (f NFloat) MarshalJSON() ([]byte, error) {
 	return []byte(strconv.FormatFloat(float64(f), 'g', -1, 64)), nil
 }
 
-// Player is one prediction output row for the site.
+// Player is one prediction output row for the site. Prediction and
+// ExpectedPoints aggregate every target-gameweek fixture.
 type Player struct {
 	dataset.PlayerInfo
-	Fixture *dataset.FixtureInfo `json:"fixture"`
+	Fixture  *dataset.FixtureInfo `json:"fixture"`
+	Fixtures []FixturePrediction  `json:"fixtures"`
 	model.Prediction
 	ExpectedPoints     float64           `json:"expected_points"`
 	PointsPerMillion   float64           `json:"points_per_million"`
@@ -41,11 +43,19 @@ type Player struct {
 	FeatureValues      map[string]NFloat `json:"features"`
 }
 
+// FixturePrediction is one fixture's contribution to a gameweek total.
+type FixturePrediction struct {
+	Fixture *dataset.FixtureInfo `json:"fixture"`
+	model.Prediction
+	ExpectedPoints float64 `json:"expected_points"`
+}
+
 // WeekPrediction is one gameweek in the three-week prediction horizon.
 type WeekPrediction struct {
-	ID      int                  `json:"id"`
-	Name    string               `json:"name"`
-	Fixture *dataset.FixtureInfo `json:"fixture"`
+	ID       int                  `json:"id"`
+	Name     string               `json:"name"`
+	Fixture  *dataset.FixtureInfo `json:"fixture"`
+	Fixtures []FixturePrediction  `json:"fixtures"`
 	model.Prediction
 	ExpectedPoints float64 `json:"expected_points"`
 }
@@ -103,6 +113,45 @@ func expectedPoints(prediction model.Prediction, fixture *dataset.FixtureInfo, c
 	return expected
 }
 
+func fixtureInputs(primary *dataset.FixtureInfo, features dataset.Features, additional []dataset.PredictFixture) []dataset.PredictFixture {
+	inputs := make([]dataset.PredictFixture, 0, 1+len(additional))
+	inputs = append(inputs, dataset.PredictFixture{Fixture: primary, Features: features})
+	return append(inputs, additional...)
+}
+
+func scoreFixtures(inputs []dataset.PredictFixture, chance float64, score func([]float64) model.Prediction) []FixturePrediction {
+	scored := make([]FixturePrediction, 0, len(inputs))
+	for _, input := range inputs {
+		prediction := predictionForFixture(input.Fixture, score([]float64(input.Features)))
+		scored = append(scored, FixturePrediction{
+			Fixture:        input.Fixture,
+			Prediction:     prediction,
+			ExpectedPoints: expectedPoints(prediction, input.Fixture, chance),
+		})
+	}
+	return scored
+}
+
+func totalFixturePredictions(fixtures []FixturePrediction) (model.Prediction, float64) {
+	var total model.Prediction
+	expected := 0.0
+	for _, fixture := range fixtures {
+		total.XGB += fixture.XGB
+		total.LGB += fixture.LGB
+		total.Blend += fixture.Blend
+		expected += fixture.ExpectedPoints
+	}
+	return total, expected
+}
+
+// averageOverWeeks converts a horizon total to a per-gameweek mean.
+func averageOverWeeks(total float64, weeks int) float64 {
+	if weeks <= 0 {
+		return 0
+	}
+	return total / float64(weeks)
+}
+
 // Run loads data/predict.json, scores every player with both models and
 // writes data/predictions.json.
 func Run(dataDir, modelsDir string) (*Output, error) {
@@ -152,24 +201,28 @@ func Run(dataDir, modelsDir string) (*Output, error) {
 	}
 
 	for _, p := range input.Players {
-		pred := predictionForFixture(p.Fixture, ens.Predict([]float64(p.Features)))
-		expected := expectedPoints(pred, p.Fixture, availability(p.Player.Status, p.Player.ChanceOfPlaying))
-		threePredicted := pred.Blend
-		threeExpected := expected
+		targetInputs := fixtureInputs(p.Fixture, p.Features, p.AdditionalFixtures)
+		targetFixtures := scoreFixtures(targetInputs, availability(p.Player.Status, p.Player.ChanceOfPlaying), ens.Predict)
+		pred, expected := totalFixturePredictions(targetFixtures)
+		horizonPredicted := pred.Blend
+		horizonExpected := expected
 		additional := make([]WeekPrediction, 0, len(p.AdditionalWeeks))
 		for _, week := range p.AdditionalWeeks {
-			weekPred := predictionForFixture(week.Fixture, ens.Predict([]float64(week.Features)))
-			weekExpected := expectedPoints(weekPred, week.Fixture, availability(p.Player.Status, week.ChanceOfPlaying))
-			threePredicted += weekPred.Blend
-			threeExpected += weekExpected
+			weekInputs := fixtureInputs(week.Fixture, week.Features, week.AdditionalFixtures)
+			weekFixtures := scoreFixtures(weekInputs, availability(p.Player.Status, week.ChanceOfPlaying), ens.Predict)
+			weekPred, weekExpected := totalFixturePredictions(weekFixtures)
+			horizonPredicted += weekPred.Blend
+			horizonExpected += weekExpected
 			additional = append(additional, WeekPrediction{
 				ID:             week.ID,
 				Name:           week.Name,
 				Fixture:        week.Fixture,
+				Fixtures:       weekFixtures,
 				Prediction:     weekPred,
 				ExpectedPoints: weekExpected,
 			})
 		}
+		weekCount := len(additional) + 1
 		ppm := 0.0
 		if p.Player.Price > 0 {
 			ppm = pred.Blend / p.Player.Price
@@ -177,11 +230,12 @@ func Run(dataDir, modelsDir string) (*Output, error) {
 		out.Players = append(out.Players, Player{
 			PlayerInfo:         p.Player,
 			Fixture:            p.Fixture,
+			Fixtures:           targetFixtures,
 			Prediction:         pred,
 			ExpectedPoints:     expected,
 			PointsPerMillion:   ppm,
-			ThreeWeekPredicted: threePredicted,
-			ThreeWeekExpected:  threeExpected,
+			ThreeWeekPredicted: averageOverWeeks(horizonPredicted, weekCount),
+			ThreeWeekExpected:  averageOverWeeks(horizonExpected, weekCount),
 			AdditionalWeeks:    additional,
 			Form: Form{
 				MinutesLast3Avg: NFloat(get(p.Features, "minutes_last3_avg")),

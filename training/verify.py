@@ -49,7 +49,7 @@ def main():
     checked = 0
     blanks = 0
 
-    def check(row, go):
+    def check_fixture(row, go):
         nonlocal worst_x, worst_l, checked, blanks
         if is_blank(row):
             blanks += 1
@@ -62,32 +62,48 @@ def main():
         worst_x, worst_l = max(worst_x, dx), max(worst_l, dl)
         checked += 1
 
+    def check_week(row, go):
+        input_fixtures = [row] + row.get("additional_fixtures", [])
+        output_fixtures = go.get("fixtures", [])
+        if len(input_fixtures) != len(output_fixtures):
+            raise AssertionError(f"fixture count mismatch: {len(input_fixtures)} input, {len(output_fixtures)} output")
+        for input_fixture, output_fixture in zip(input_fixtures, output_fixtures):
+            check_fixture(input_fixture, output_fixture)
+        for key in ["xgb_points", "lgb_points", "predicted_points", "expected_points"]:
+            total = sum(fixture[key] for fixture in output_fixtures)
+            if abs(total - go[key]) > TOL:
+                raise AssertionError(f"weekly {key} total mismatch: {go}")
+
     for row in predict["players"]:
         pid = row["player"]["id"]
         go = go_by_id[pid]
-        check(row, go)
+        check_week(row, go)
 
         go_weeks = {w["id"]: w for w in go.get("additional_weeks", [])}
         for week in row.get("additional_weeks", []):
-            check(week, go_weeks[week["id"]])
+            check_week(week, go_weeks[week["id"]])
 
+        additional = go.get("additional_weeks", [])
         predicted_sum = go["predicted_points"] + sum(
-            w["predicted_points"] for w in go.get("additional_weeks", [])
+            w["predicted_points"] for w in additional
         )
         expected_sum = go["expected_points"] + sum(
-            w["expected_points"] for w in go.get("additional_weeks", [])
+            w["expected_points"] for w in additional
         )
-        if abs(predicted_sum - go["three_week_predicted"]) > TOL:
-            sys.exit(f"FAIL: three-week predicted sum mismatch for player {pid}")
-        if abs(expected_sum - go["three_week_expected"]) > TOL:
-            sys.exit(f"FAIL: three-week expected sum mismatch for player {pid}")
+        week_count = 1 + len(additional)
+        predicted_average = predicted_sum / week_count
+        expected_average = expected_sum / week_count
+        if abs(predicted_average - go["three_week_predicted"]) > TOL:
+            sys.exit(f"FAIL: three-week predicted average mismatch for player {pid}")
+        if abs(expected_average - go["three_week_expected"]) > TOL:
+            sys.exit(f"FAIL: three-week expected average mismatch for player {pid}")
 
-    print(f"checked {checked} player-weeks ({blanks} blank)")
+    print(f"checked {checked} player-fixtures ({blanks} blank)")
     print(f"max |xgboost  diff| = {worst_x:.2e}")
     print(f"max |lightgbm diff| = {worst_l:.2e}")
     if worst_x > TOL or worst_l > TOL:
         sys.exit("FAIL: Go inference does not match Python native libraries")
-    print("PASS: Go inference and three-week sums match native libraries")
+    print("PASS: Go inference, weekly totals, and three-week averages match native libraries")
 
 
 if __name__ == "__main__":

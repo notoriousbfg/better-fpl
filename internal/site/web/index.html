@@ -6,6 +6,20 @@
   <title>Better FPL — Next Gameweek Predictions</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚽</text></svg>" />
   <meta name="description" content="Machine-learning predictions of Fantasy Premier League player points for the next gameweek, built from raw player data with XGBoost and LightGBM." />
+  <style>
+    body {
+      isolation: isolate;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background: linear-gradient(rgb(3 7 18 / 65%), rgb(3 7 18 / 84%)),
+                  url("goal-collage.webp") center / cover no-repeat;
+    }
+  </style>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {

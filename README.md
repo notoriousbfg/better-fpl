@@ -62,12 +62,13 @@ input. The historical mirror retains later FDR snapshots rather than
 point-in-time ratings, while the derived difficulty features use only data
 available before each match.
 
-The site shows predicted points per model, the 50/50 ensemble blend,
-**3-week predicted points** (the blend summed over the target and following two
-gameweeks, and the default sort), and **expected points** (blend × chance of
-playing). Search, position/sort filters and a detail drawer expose every raw
-model input, availability-adjusted 3-week expected points and a weekly
-breakdown.
+The site shows predicted points per model, the 50/50 ensemble blend, and
+**expected points** (blend × chance of playing, and the default sort). It also
+shows **3-week average predicted points** (the mean weekly blend over the target
+and following two gameweeks). Double gameweeks are scored fixture by fixture and
+summed into weekly totals. Search, position/sort filters and a detail drawer expose
+model inputs, availability-adjusted 3-week average expected points and per-fixture
+prediction breakdowns.
 
 ## Usage
 
@@ -78,7 +79,7 @@ make dataset    # build data/train.csv + data/predict.json
 make train      # Python: train + export both models (needs training/.venv)
 make predict    # Go inference -> data/predictions.json
 make site       # render static site -> public/
-make verify     # check Go inference against native libraries + 3-week sums
+make verify     # check native inference, weekly totals + 3-week averages
 make serve      # preview at http://localhost:8080
 ```
 
@@ -100,16 +101,19 @@ Or run the whole thing (after training once): `make pipeline`.
   Fixtures not marked finished are excluded from training and rolling features;
   the site displays any skipped gameweeks rather than treating them as played.
 - The prediction horizon is the target plus the following two gameweeks,
-  shortened at season end. Each week reuses the current completed form with
-  that week's fixture; it is not a recursive simulation of future form.
+  shortened at season end. Each week reuses the current completed form with every
+  fixture; it is not a recursive simulation of future form. The 3W averages divide
+  by the actual number of horizon weeks, not fixtures.
 - Availability probabilities are used only for the API's current/next rounds.
   For later target or horizon rounds, expected points fall back to FPL player
   status and the site displays a warning instead of reusing another round's
-  probability.
-- Blank gameweeks: players with no fixture get NaN context features, score zero
-  for that week and are flagged on the site. Double gameweeks are flagged (2x)
-  but predicted for a single fixture per week in v1, so 3-week totals do not
-  count both matches.
+  probability. The same round availability is applied to each fixture in a double.
+- Blank gameweeks: players with no fixture get NaN context features and score
+  zero for that week; blank weeks remain in the 3-week average denominator and
+  are flagged on the site.
+- Double gameweeks: every fixture gets its own context features and prediction.
+  Fixture predictions are summed into that week's totals, so a double can raise
+  the 3W weekly average.
 - The FPL API is unofficial and unauthenticated; scrape politely (the client
   is rate-limited to ~6 concurrent requests).
 - Historical rows come from `vaastav/Fantasy-Premier-League`. Its license

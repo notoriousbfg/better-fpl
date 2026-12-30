@@ -148,22 +148,30 @@ type FixtureInfo struct {
 	kickoffTime time.Time
 }
 
+// PredictFixture is one fixture and its model features within a gameweek.
+type PredictFixture struct {
+	Fixture  *FixtureInfo `json:"fixture"`
+	Features Features     `json:"features"`
+}
+
 // PredictWeek is one future gameweek in a player's prediction horizon.
 type PredictWeek struct {
-	ID              int          `json:"id"`
-	Name            string       `json:"name"`
-	Deadline        string       `json:"deadline"`
-	Fixture         *FixtureInfo `json:"fixture"`
-	Features        Features     `json:"features"`
-	ChanceOfPlaying *int         `json:"chance_of_playing"`
+	ID                 int              `json:"id"`
+	Name               string           `json:"name"`
+	Deadline           string           `json:"deadline"`
+	Fixture            *FixtureInfo     `json:"fixture"`
+	Features           Features         `json:"features"`
+	AdditionalFixtures []PredictFixture `json:"additional_fixtures,omitempty"`
+	ChanceOfPlaying    *int             `json:"chance_of_playing"`
 }
 
 // PredictPlayer is one player's prediction input row.
 type PredictPlayer struct {
-	Player          PlayerInfo    `json:"player"`
-	Fixture         *FixtureInfo  `json:"fixture"`
-	Features        Features      `json:"features"`
-	AdditionalWeeks []PredictWeek `json:"additional_weeks,omitempty"`
+	Player             PlayerInfo       `json:"player"`
+	Fixture            *FixtureInfo     `json:"fixture"`
+	Features           Features         `json:"features"`
+	AdditionalFixtures []PredictFixture `json:"additional_fixtures,omitempty"`
+	AdditionalWeeks    []PredictWeek    `json:"additional_weeks,omitempty"`
 }
 
 // Gameweek is the target gameweek for predictions.
@@ -269,20 +277,22 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 			})
 		}
 
-		// Prediction rows use current completed form with each horizon week's
-		// fixture context; future match outcomes are not simulated.
-		fi, ctx := predictionContext(el.Team, gw.ID, fixtures, teamByID, timelines)
+		// Prediction rows use current completed form with every horizon
+		// fixture's context; future match outcomes are not simulated.
+		formMatches := seasonMatches(matches)
+		targetFixtures := predictionFixtures(el.Team, gw.ID, el.ElementType, fixtures, teamByID, timelines, formMatches)
 		pos := posByID[el.ElementType]
 		additional := make([]PredictWeek, 0, len(horizon)-1)
 		for _, week := range horizon[1:] {
-			weekFixture, weekCtx := predictionContext(el.Team, week.ID, fixtures, teamByID, timelines)
+			weekFixtures := predictionFixtures(el.Team, week.ID, el.ElementType, fixtures, teamByID, timelines, formMatches)
 			additional = append(additional, PredictWeek{
-				ID:              week.ID,
-				Name:            week.Name,
-				Deadline:        week.DeadlineTime.Format("2006-01-02T15:04:05Z"),
-				Fixture:         weekFixture,
-				Features:        computeFeatures(el.ElementType, seasonMatches(matches), weekCtx),
-				ChanceOfPlaying: chanceOfPlayingForGameweek(el, currentID, week.ID),
+				ID:                 week.ID,
+				Name:               week.Name,
+				Deadline:           week.DeadlineTime.Format("2006-01-02T15:04:05Z"),
+				Fixture:            weekFixtures[0].Fixture,
+				Features:           weekFixtures[0].Features,
+				AdditionalFixtures: weekFixtures[1:],
+				ChanceOfPlaying:    chanceOfPlayingForGameweek(el, currentID, week.ID),
 			})
 		}
 		predict.Players = append(predict.Players, PredictPlayer{
@@ -300,9 +310,10 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 				ChanceOfPlaying:   chanceOfPlayingForGameweek(el, currentID, gw.ID),
 				TotalPointsSeason: el.TotalPoints,
 			},
-			Fixture:         fi,
-			Features:        computeFeatures(el.ElementType, seasonMatches(matches), ctx),
-			AdditionalWeeks: additional,
+			Fixture:            targetFixtures[0].Fixture,
+			Features:           targetFixtures[0].Features,
+			AdditionalFixtures: targetFixtures[1:],
+			AdditionalWeeks:    additional,
 		})
 	}
 
@@ -437,7 +448,7 @@ func chanceOfPlayingForGameweek(element fpl.Element, currentID, targetID int) *i
 	}
 }
 
-func nextFixtureInfo(teamID, gwID int, fixtures []fpl.Fixture, teamByID map[int]fpl.Team) *FixtureInfo {
+func fixtureInfos(teamID, gwID int, fixtures []fpl.Fixture, teamByID map[int]fpl.Team) []*FixtureInfo {
 	var teamFixtures []fpl.Fixture
 	for _, f := range fixtures {
 		if f.Event != nil && *f.Event == gwID && (f.TeamH == teamID || f.TeamA == teamID) {
@@ -445,10 +456,30 @@ func nextFixtureInfo(teamID, gwID int, fixtures []fpl.Fixture, teamByID map[int]
 		}
 	}
 	if len(teamFixtures) == 0 {
-		return &FixtureInfo{IsBlank: true}
+		return []*FixtureInfo{{IsBlank: true}}
 	}
-	f := teamFixtures[0]
-	fi := &FixtureInfo{IsDoubled: len(teamFixtures) > 1}
+	sort.Slice(teamFixtures, func(i, j int) bool {
+		a, b := teamFixtures[i], teamFixtures[j]
+		if a.KickoffTime == nil || b.KickoffTime == nil {
+			if (a.KickoffTime == nil) != (b.KickoffTime == nil) {
+				return a.KickoffTime != nil
+			}
+			return a.ID < b.ID
+		}
+		if a.KickoffTime.Equal(*b.KickoffTime) {
+			return a.ID < b.ID
+		}
+		return a.KickoffTime.Before(*b.KickoffTime)
+	})
+	infos := make([]*FixtureInfo, 0, len(teamFixtures))
+	for _, f := range teamFixtures {
+		infos = append(infos, newFixtureInfo(teamID, f, teamByID, len(teamFixtures) > 1))
+	}
+	return infos
+}
+
+func newFixtureInfo(teamID int, f fpl.Fixture, teamByID map[int]fpl.Team, doubled bool) *FixtureInfo {
+	fi := &FixtureInfo{IsDoubled: doubled}
 	if f.TeamH == teamID {
 		fi.IsHome = true
 		fi.OpponentID = f.TeamA
@@ -465,15 +496,22 @@ func nextFixtureInfo(teamID, gwID int, fixtures []fpl.Fixture, teamByID map[int]
 	return fi
 }
 
-func predictionContext(teamID, gwID int, fixtures []fpl.Fixture, teamByID map[int]fpl.Team, timelines map[int][]teamMatch) (*FixtureInfo, matchContext) {
-	fixture := nextFixtureInfo(teamID, gwID, fixtures, teamByID)
-	ctx := nanContext()
-	if fixture != nil && !fixture.IsBlank {
-		ctx.isHome = boolToFloat(fixture.IsHome)
-		ctx.oppXGFor5, ctx.oppXGAgainst5 = oppFormBefore(timelines[fixture.OpponentID], fixture.kickoffTime)
-		ctx.revGoalDiff, ctx.revXGDiff = reverseFixtureBefore(timelines[teamID], fixture.OpponentID, fixture.kickoffTime)
+func predictionFixtures(teamID, gwID, elementType int, fixtures []fpl.Fixture, teamByID map[int]fpl.Team, timelines map[int][]teamMatch, matches []fpl.MatchRow) []PredictFixture {
+	infos := fixtureInfos(teamID, gwID, fixtures, teamByID)
+	predictions := make([]PredictFixture, 0, len(infos))
+	for _, fixture := range infos {
+		ctx := nanContext()
+		if fixture != nil && !fixture.IsBlank {
+			ctx.isHome = boolToFloat(fixture.IsHome)
+			ctx.oppXGFor5, ctx.oppXGAgainst5 = oppFormBefore(timelines[fixture.OpponentID], fixture.kickoffTime)
+			ctx.revGoalDiff, ctx.revXGDiff = reverseFixtureBefore(timelines[teamID], fixture.OpponentID, fixture.kickoffTime)
+		}
+		predictions = append(predictions, PredictFixture{
+			Fixture:  fixture,
+			Features: computeFeatures(elementType, matches, ctx),
+		})
 	}
-	return fixture, ctx
+	return predictions
 }
 
 type matchContext struct {

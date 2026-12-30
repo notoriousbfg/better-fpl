@@ -56,3 +56,68 @@ func TestFixtureScoring(t *testing.T) {
 		t.Errorf("negative expected points = %v, want 0", got)
 	}
 }
+
+func TestAverageOverWeeks(t *testing.T) {
+	tests := []struct {
+		name  string
+		total float64
+		weeks int
+		want  float64
+	}{
+		{name: "three weeks", total: 15, weeks: 3, want: 5},
+		{name: "shortened horizon", total: 10, weeks: 2, want: 5},
+		{name: "blank week stays in denominator", total: 10, weeks: 3, want: 10.0 / 3.0},
+		{name: "no weeks", total: 10, weeks: 0, want: 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := averageOverWeeks(test.total, test.weeks); got != test.want {
+				t.Fatalf("got %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestFixtureInputsIncludesAdditionalFixtures(t *testing.T) {
+	primary := &dataset.FixtureInfo{OpponentID: 1}
+	additional := []dataset.PredictFixture{{Fixture: &dataset.FixtureInfo{OpponentID: 2}}}
+	got := fixtureInputs(primary, dataset.Features{1, 2}, additional)
+	if len(got) != 2 || got[0].Fixture != primary || got[1].Fixture != additional[0].Fixture {
+		t.Fatalf("fixture inputs = %+v, want primary followed by additional fixture", got)
+	}
+}
+
+func TestTotalFixturePredictions(t *testing.T) {
+	fixtures := []FixturePrediction{
+		{Prediction: model.Prediction{XGB: 4, LGB: 6, Blend: 5}, ExpectedPoints: 2.5},
+		{Prediction: model.Prediction{XGB: 2, LGB: 4, Blend: 3}, ExpectedPoints: 1.5},
+	}
+	prediction, expected := totalFixturePredictions(fixtures)
+	if prediction != (model.Prediction{XGB: 6, LGB: 10, Blend: 8}) {
+		t.Errorf("prediction = %+v, want both fixtures summed", prediction)
+	}
+	if expected != 4 {
+		t.Errorf("expected = %v, want 4", expected)
+	}
+	if average := averageOverWeeks(prediction.Blend+4, 2); average != 6 {
+		t.Errorf("weekly average = %v, want 6 using weeks rather than fixtures", average)
+	}
+}
+
+func TestScoreFixturesDoubleGameweek(t *testing.T) {
+	inputs := []dataset.PredictFixture{
+		{Fixture: &dataset.FixtureInfo{}, Features: dataset.Features{2}},
+		{Fixture: &dataset.FixtureInfo{}, Features: dataset.Features{4}},
+	}
+	scored := scoreFixtures(inputs, 0.5, func(features []float64) model.Prediction {
+		value := features[0]
+		return model.Prediction{XGB: value, LGB: value * 2, Blend: value * 1.5}
+	})
+	if len(scored) != 2 {
+		t.Fatalf("scored %d fixtures, want 2", len(scored))
+	}
+	prediction, expected := totalFixturePredictions(scored)
+	if prediction != (model.Prediction{XGB: 6, LGB: 12, Blend: 9}) || expected != 4.5 {
+		t.Fatalf("double gameweek total = %+v, expected %.1f", prediction, expected)
+	}
+}
