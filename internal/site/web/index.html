@@ -19,6 +19,14 @@
       background: linear-gradient(rgb(3 7 18 / 65%), rgb(3 7 18 / 84%)),
                   url("goal-collage.webp") center / cover no-repeat;
     }
+    @media (max-width: 767px) and (orientation: portrait) {
+      body::before {
+        background:
+          linear-gradient(to bottom, rgb(3 7 18 / 65%), rgb(3 7 18 / 74%) 75%, #030712)
+            center top / 100% 158vw no-repeat,
+          #030712 url("goal-collage-mobile.webp") center top / 100% auto no-repeat;
+      }
+    }
   </style>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
