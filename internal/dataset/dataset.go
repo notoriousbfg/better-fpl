@@ -187,10 +187,26 @@ type Gameweek struct {
 	HorizonEndID          int    `json:"horizon_end_id"`
 }
 
+// TeamForm contains descriptive team-matchup indicators for the fixture
+// explorer. Both rates use the same last five completed team matches.
+type TeamForm struct {
+	TeamID                   int      `json:"team_id"`
+	Team                     string   `json:"team"`
+	OpponentID               int      `json:"opponent_id"`
+	Opponent                 string   `json:"opponent"`
+	IsHome                   bool     `json:"is_home"`
+	Kickoff                  string   `json:"kickoff"`
+	AttackXGXAPerMatch       *float64 `json:"attack_xg_xa_per_match"`
+	DefenceXGAgainstPerMatch *float64 `json:"defence_xg_against_per_match"`
+	AttackMatches            int      `json:"attack_matches"`
+	DefenceMatches           int      `json:"defence_matches"`
+}
+
 // PredictInput is written to data/predict.json and consumed by the predict step.
 type PredictInput struct {
 	Gameweek Gameweek        `json:"gameweek"`
 	Players  []PredictPlayer `json:"players"`
+	Fixtures []TeamForm      `json:"fixtures,omitempty"`
 }
 
 // Build constructs the training dataset and prediction features.
@@ -249,6 +265,7 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 			HorizonEndID:          horizon[len(horizon)-1].ID,
 		},
 	}
+	predict.Fixtures = predictionTeamForms(bs, fixtures, gw.ID, timelines)
 
 	components := newComponentModel(bs, fixtures, summaries, gw)
 	for _, el := range bs.Elements {
@@ -535,6 +552,91 @@ func newFixtureInfo(teamID int, f fpl.Fixture, teamByID map[int]fpl.Team, double
 	return fi
 }
 
+// predictionTeamForms calculates one row per attacking direction directly
+// from completed team matches. Player rolling windows are not averaged: their
+// appearance counts can differ, which would distort a team-level rate.
+func predictionTeamForms(bs *fpl.Bootstrap, fixtures []fpl.Fixture, gwID int, timelines map[int][]teamMatch) []TeamForm {
+	teamByID := make(map[int]fpl.Team, len(bs.Teams))
+	for _, team := range bs.Teams {
+		teamByID[team.ID] = team
+	}
+	forms := make([]TeamForm, 0, len(fixtures)*2)
+	for _, fixture := range fixtures {
+		if fixture.Event == nil || *fixture.Event != gwID || fixture.KickoffTime == nil {
+			continue
+		}
+		for _, side := range []struct {
+			team, opponent int
+			home           bool
+		}{{fixture.TeamH, fixture.TeamA, true}, {fixture.TeamA, fixture.TeamH, false}} {
+			attack, attackCount := teamAttackRate(timelines[side.team], *fixture.KickoffTime)
+			defence, defenceCount := teamDefenceRate(timelines[side.opponent], *fixture.KickoffTime)
+			forms = append(forms, TeamForm{
+				TeamID: side.team, Team: teamByID[side.team].ShortName,
+				OpponentID: side.opponent, Opponent: teamByID[side.opponent].ShortName,
+				IsHome: side.home, Kickoff: fixture.KickoffTime.Format(time.RFC3339),
+				AttackXGXAPerMatch: optionalRate(attack), DefenceXGAgainstPerMatch: optionalRate(defence),
+				AttackMatches: attackCount, DefenceMatches: defenceCount,
+			})
+		}
+	}
+	sort.Slice(forms, func(i, j int) bool {
+		a, b := forms[i], forms[j]
+		if a.Kickoff != b.Kickoff {
+			return a.Kickoff < b.Kickoff
+		}
+		if a.TeamID != b.TeamID {
+			return a.TeamID < b.TeamID
+		}
+		return a.OpponentID < b.OpponentID
+	})
+	return forms
+}
+
+// recentTeamMatches returns up to five matches strictly before kickoff.
+func recentTeamMatches(timeline []teamMatch, before time.Time) []teamMatch {
+	end := len(timeline)
+	for end > 0 && !timeline[end-1].kickoff.Before(before) {
+		end--
+	}
+	start := end - 5
+	if start < 0 {
+		start = 0
+	}
+	return timeline[start:end]
+}
+
+func optionalRate(value float64) *float64 {
+	if math.IsNaN(value) {
+		return nil
+	}
+	return &value
+}
+
+func teamAttackRate(timeline []teamMatch, before time.Time) (float64, int) {
+	matches := recentTeamMatches(timeline, before)
+	if len(matches) == 0 {
+		return nan, 0
+	}
+	var total float64
+	for _, match := range matches {
+		total += match.xgf + match.xaf
+	}
+	return total / float64(len(matches)), len(matches)
+}
+
+func teamDefenceRate(timeline []teamMatch, before time.Time) (float64, int) {
+	matches := recentTeamMatches(timeline, before)
+	if len(matches) == 0 {
+		return nan, 0
+	}
+	var total float64
+	for _, match := range matches {
+		total += match.xga
+	}
+	return total / float64(len(matches)), len(matches)
+}
+
 func predictionFixtures(teamID, gwID, elementType int, fixtures []fpl.Fixture, teamByID map[int]fpl.Team, timelines map[int][]teamMatch, matches []fpl.MatchRow) []PredictFixture {
 	infos := fixtureInfos(teamID, gwID, fixtures, teamByID)
 	predictions := make([]PredictFixture, 0, len(infos))
@@ -576,6 +678,7 @@ type teamMatch struct {
 	opp      int
 	gf, ga   int
 	xgf, xga float64
+	xaf      float64
 }
 
 // buildTeamTimelines assembles a chronological match list per team from
@@ -586,6 +689,7 @@ func buildTeamTimelines(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map
 		teamByElement[el.ID] = el.Team
 	}
 	xgByFixtureTeam := make(map[int]map[int]float64)
+	xaByFixtureTeam := make(map[int]map[int]float64)
 	for elID, s := range summaries {
 		team, ok := teamByElement[elID]
 		if !ok {
@@ -596,6 +700,10 @@ func buildTeamTimelines(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map
 				xgByFixtureTeam[m.Fixture] = make(map[int]float64, 2)
 			}
 			xgByFixtureTeam[m.Fixture][team] += m.ExpectedGoals.Float64()
+			if xaByFixtureTeam[m.Fixture] == nil {
+				xaByFixtureTeam[m.Fixture] = make(map[int]float64, 2)
+			}
+			xaByFixtureTeam[m.Fixture][team] += m.ExpectedAssists.Float64()
 		}
 	}
 
@@ -606,13 +714,14 @@ func buildTeamTimelines(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map
 		}
 		h, a := *f.TeamHScore, *f.TeamAScore
 		xg := xgByFixtureTeam[f.ID]
+		xa := xaByFixtureTeam[f.ID]
 		timelines[f.TeamH] = append(timelines[f.TeamH], teamMatch{
 			kickoff: *f.KickoffTime, opp: f.TeamA,
-			gf: h, ga: a, xgf: xg[f.TeamH], xga: xg[f.TeamA],
+			gf: h, ga: a, xgf: xg[f.TeamH], xga: xg[f.TeamA], xaf: xa[f.TeamH],
 		})
 		timelines[f.TeamA] = append(timelines[f.TeamA], teamMatch{
 			kickoff: *f.KickoffTime, opp: f.TeamH,
-			gf: a, ga: h, xgf: xg[f.TeamA], xga: xg[f.TeamH],
+			gf: a, ga: h, xgf: xg[f.TeamA], xga: xg[f.TeamH], xaf: xa[f.TeamA],
 		})
 	}
 	for _, tl := range timelines {

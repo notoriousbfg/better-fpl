@@ -79,6 +79,33 @@ The same filters apply to the
 [experimental bonus probabilities view](docs/bonus-model.md),
 which shows the chance of 0–3 bonus points in each fixture without changing rankings.
 
+### Scope, Analyse and Compare
+
+The site also has a shortlist workflow for choosing a handful of players:
+
+- **Scope** maps each team's attacking direction against its opponent. The
+  horizontal axis is team xG + xA per match and the vertical axis is opponent
+  xG conceded per match. Both use up to five completed team matches strictly
+  before kickoff. These are descriptive browsing indicators, not forecasts or
+  ranking inputs. Matchups are colour-coded relative to the gameweek means as
+  a browsing aid. Selecting one immediately opens Analyse scoped to the
+  attacking team; there is no separate below-the-fold matchup panel.
+- **Analyse** retains the forecast scatter and filterable player table. A team
+  dropdown controls the scope, and a persistent banner names the selected team,
+  any originating matchup and its next three fixtures with official FDR. Open a
+  player for the full evidence drawer, or use the shortlist button on a card or
+  row.
+- **Compare** puts up to six shortlisted players side by side. It exposes minutes,
+  availability, attacking involvement, price and forecasts over the same
+  horizon. It deliberately does not declare a winner from tiny forecast
+  differences.
+
+The shortlist is stored in browser local storage and reset when the target
+gameweek changes. Lists saved under the previous basket key are migrated on
+first use. This is a personal shortlist, not a squad optimizer: it does
+not know your actual team and does not validate budget, formation, club limits
+or transfers.
+
 ## Usage
 
 ```sh

@@ -138,8 +138,66 @@ func TestPredictionFixturesIncludesDoubleGameweek(t *testing.T) {
 		t.Errorf("home features do not match their fixtures")
 	}
 
-	blank := predictionFixtures(1, 20, 3, fixtures, teams, nil, nil)
+	blank := predictionFixtures(1, 20, 3, fixtures, nil, nil, nil)
 	if len(blank) != 1 || !blank[0].Fixture.IsBlank {
 		t.Fatalf("blank gameweek got %+v, want one blank fixture", blank)
+	}
+}
+
+func TestRecentTeamMatchesUsesFiveBeforeKickoff(t *testing.T) {
+	start := time.Date(2026, 1, 1, 15, 0, 0, 0, time.UTC)
+	timeline := make([]teamMatch, 8)
+	for i := range timeline {
+		timeline[i] = teamMatch{kickoff: start.AddDate(0, 0, i*7), xgf: float64(i + 1), xaf: 1, xga: float64(i)}
+	}
+	before := start.AddDate(0, 0, 6*7)
+	matches := recentTeamMatches(timeline, before)
+	if len(matches) != 5 || matches[0].xgf != 2 || matches[4].xgf != 6 {
+		t.Fatalf("recent matches = %+v, want xG 2 through 6", matches)
+	}
+	attack, attackCount := teamAttackRate(timeline, before)
+	if attackCount != 5 || attack != 5 {
+		t.Errorf("attack = %v over %d, want 5 over 5", attack, attackCount)
+	}
+	defence, defenceCount := teamDefenceRate(timeline, before)
+	if defenceCount != 5 || defence != 3 {
+		t.Errorf("defence = %v over %d, want 3 over 5", defence, defenceCount)
+	}
+	// A match at the same kickoff time is not yet completed for this fixture.
+	atKickoff := recentTeamMatches(timeline, timeline[5].kickoff)
+	if len(atKickoff) != 5 || atKickoff[4].xgf != 5 {
+		t.Errorf("matches at kickoff = %+v, want strictly earlier matches", atKickoff)
+	}
+	if rate, count := teamAttackRate(nil, before); count != 0 || !math.IsNaN(rate) {
+		t.Errorf("empty history = %v, %d; want NaN, 0", rate, count)
+	}
+}
+
+func TestPredictionTeamFormsHasBothDirectionsAndDoubleFixtures(t *testing.T) {
+	gw, otherGW := 20, 21
+	kickoff := time.Date(2026, 1, 31, 15, 0, 0, 0, time.UTC)
+	later := kickoff.Add(2 * time.Hour)
+	fixtures := []fpl.Fixture{
+		{Event: &gw, TeamH: 1, TeamA: 2, KickoffTime: &kickoff},
+		{Event: &gw, TeamH: 1, TeamA: 3, KickoffTime: &later},
+		{Event: &otherGW, TeamH: 2, TeamA: 3, KickoffTime: &later},
+		{Event: &gw, TeamH: 2, TeamA: 3},
+	}
+	bs := &fpl.Bootstrap{Teams: []fpl.Team{{ID: 1, ShortName: "AAA"}, {ID: 2, ShortName: "BBB"}, {ID: 3, ShortName: "CCC"}}}
+	timelines := map[int][]teamMatch{
+		1: {{kickoff: kickoff.Add(-7 * 24 * time.Hour), xgf: 2, xaf: 1, xga: 0.5}},
+		2: {{kickoff: kickoff.Add(-7 * 24 * time.Hour), xgf: 1, xaf: 0.5, xga: 1.5}},
+		3: {{kickoff: kickoff.Add(-7 * 24 * time.Hour), xgf: 0.5, xaf: 0.5, xga: 2}},
+	}
+	forms := predictionTeamForms(bs, fixtures, gw, timelines)
+	if len(forms) != 4 {
+		t.Fatalf("got %d forms, want two directions for each of two fixtures: %+v", len(forms), forms)
+	}
+	first := forms[0]
+	if first.Team != "AAA" || first.Opponent != "BBB" || !first.IsHome || first.AttackXGXAPerMatch == nil || *first.AttackXGXAPerMatch != 3 || first.DefenceXGAgainstPerMatch == nil || *first.DefenceXGAgainstPerMatch != 1.5 {
+		t.Errorf("first direction = %+v", first)
+	}
+	if forms[1].Team != "BBB" || forms[1].Opponent != "AAA" || forms[1].IsHome || forms[1].AttackXGXAPerMatch == nil || *forms[1].AttackXGXAPerMatch != 1.5 || forms[1].DefenceXGAgainstPerMatch == nil || *forms[1].DefenceXGAgainstPerMatch != 0.5 {
+		t.Errorf("reverse direction = %+v", forms[1])
 	}
 }

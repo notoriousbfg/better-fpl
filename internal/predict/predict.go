@@ -79,11 +79,12 @@ type Form struct {
 
 // Output is the site's data.json payload.
 type Output struct {
-	GeneratedAt string           `json:"generated_at"`
-	Gameweek    dataset.Gameweek `json:"gameweek"`
-	Features    []string         `json:"feature_names"`
-	Model       *model.Meta      `json:"model"`
-	Players     []Player         `json:"players"`
+	GeneratedAt string             `json:"generated_at"`
+	Gameweek    dataset.Gameweek   `json:"gameweek"`
+	Features    []string           `json:"feature_names"`
+	Model       *model.Meta        `json:"model"`
+	Players     []Player           `json:"players"`
+	Fixtures    []dataset.TeamForm `json:"fixtures"`
 }
 
 func availability(status string, chanceOfPlaying *int) float64 {
@@ -193,12 +194,14 @@ func Run(dataDir, modelsDir string) (*Output, error) {
 		return math.NaN()
 	}
 
+	fixtures := input.Fixtures
 	out := &Output{
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		Gameweek:    input.Gameweek,
 		Features:    features,
 		Model:       meta,
 		Players:     make([]Player, 0, len(input.Players)),
+		Fixtures:    fixtures,
 	}
 
 	for _, p := range input.Players {

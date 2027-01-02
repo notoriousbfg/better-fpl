@@ -51,7 +51,106 @@ let state = {
   sort: "expected_points",
   hideUnavailable: true,
   view: "points",
+  stage: "scope",
+  team: "ALL",
+  matchup: null,
+  shortlist: [],
 };
+
+const SHORTLIST_KEY = "better-fpl-shortlist-v1";
+const LEGACY_SHORTLIST_KEY = "better-fpl-basket-v1";
+
+function loadShortlist() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SHORTLIST_KEY) || localStorage.getItem(LEGACY_SHORTLIST_KEY) || "{}");
+    if (saved.gameweek !== DATA.gameweek.id) return;
+    const validIDs = new Set(DATA.players.map((p) => p.id));
+    const ids = Array.isArray(saved.players) ? saved.players.filter((id) => validIDs.has(id)) : [];
+    state.shortlist = [...new Set(ids)].slice(0, 6);
+  } catch { /* A blocked or malformed local store starts an empty shortlist. */ }
+}
+
+function saveShortlist() {
+  try {
+    localStorage.setItem(SHORTLIST_KEY, JSON.stringify({
+      gameweek: DATA.gameweek.id,
+      players: state.shortlist,
+    }));
+  } catch { /* The shortlist still works for this session without storage. */ }
+}
+
+function shortlistPlayers() {
+  return state.shortlist.map((id) => DATA.players.find((p) => p.id === id)).filter(Boolean);
+}
+
+function inShortlist(id) {
+  return state.shortlist.includes(id);
+}
+
+function setStage(stage) {
+  state.stage = stage;
+  render();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function toggleShortlist(id) {
+  const removing = inShortlist(id);
+  if (!removing && state.shortlist.length >= 6) return;
+  state.shortlist = removing ? state.shortlist.filter((playerID) => playerID !== id) : [...state.shortlist, id];
+  saveShortlist();
+  render();
+}
+
+function comparisonView() {
+  const players = shortlistPlayers();
+  if (!players.length) return `<section class="rounded-xl border border-edge bg-panel/60 p-10 text-center"><h2 class="text-xl font-bold text-white">Your shortlist is empty</h2><p class="mt-2 text-sm text-slate-400">Add a few players during Analyse, then return here to compare them.</p><button type="button" data-analyse-stage class="mt-5 rounded-lg bg-teal-400 px-4 py-2 text-sm font-bold text-slate-950">Analyse players →</button></section>`;
+  const rows = [
+    ["Position", (p) => p.position], ["Club", (p) => p.team], ["Price", (p) => `£${fmt(p.price)}m`],
+    ["Availability", (p) => p.chance_of_playing == null ? (availability(p) ? "Available" : "Unavailable") : `${p.chance_of_playing}%`],
+    ["Minutes · last 3", (p) => fmt(p.features.minutes_last3_avg, 0)],
+    ["Start rate · last 5", (p) => p.features.starts_last5 == null ? "—" : `${Math.round(p.features.starts_last5 * 100)}%`],
+    ["xG + xA · last 5", (p) => fmt((p.features.xg_last5 || 0) + (p.features.xa_last5 || 0), 2)],
+    ["Expected pts · target GW", (p) => fmt(p.expected_points, 2)],
+    ["Predicted avg · 3 GW", (p) => fmt(p.three_week_predicted, 2)],
+    ["Next fixture", (p) => p.fixture?.is_blank ? "Blank" : `${p.fixture?.opponent || "—"} (${p.fixture?.is_home ? "H" : "A"})`],
+  ];
+  return `<section aria-labelledby="compare-heading">
+    <div class="flex flex-wrap items-end justify-between gap-3"><div><div class="text-[11px] font-bold uppercase tracking-[0.2em] text-teal-400">Compare</div><h2 id="compare-heading" class="mt-2 text-2xl font-black text-white">Your shortlist, side by side</h2><p class="mt-2 max-w-2xl text-sm text-slate-400">Weigh the trade-offs across the same horizon. The app won’t choose a winner from tiny forecast differences.</p></div><button type="button" data-analyse-stage class="rounded-lg border border-edge px-3 py-2 text-xs font-semibold text-slate-300 hover:border-teal-400">← Analyse</button></div>
+    <div class="mt-5 overflow-x-auto rounded-xl border border-edge bg-panel/70">
+      <table class="w-full min-w-[46rem] border-collapse text-sm"><caption class="sr-only">Comparison of players in your shortlist</caption>
+        <thead><tr class="border-b border-edge bg-teal-500/[0.06]"><th scope="col" class="w-40 p-4 text-left text-xs uppercase tracking-wider text-slate-500">Decision factor</th>${players.map((p) => `<th scope="col" class="min-w-40 p-4 text-left align-top"><div class="flex items-center gap-2">${posBadge(p.position)}<button type="button" data-full-player="${p.id}" class="font-bold text-white hover:text-teal-300">${esc(p.name)}</button></div><div class="mt-1 text-xs font-normal text-slate-500">${esc(p.team)}</div></th>`).join("")}</tr></thead>
+        <tbody>${rows.map(([label, value]) => `<tr class="border-b border-edge/60"><th scope="row" class="p-4 text-left text-xs font-medium text-slate-500">${label}</th>${players.map((p) => `<td class="p-4 tabular-nums text-slate-200">${esc(value(p))}</td>`).join("")}</tr>`).join("")}
+          <tr><th scope="row" class="p-4 text-left text-xs font-medium text-slate-500">Shortlist</th>${players.map((p) => `<td class="p-3"><button type="button" data-shortlist="${p.id}" class="text-[11px] text-slate-500 underline hover:text-rose-300">Remove ${esc(p.name)}</button></td>`).join("")}</tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="mt-3 text-xs leading-relaxed text-slate-500">This is a personal shortlist, not a validated FPL squad. It does not check your budget, formation, club limits or available transfers. The shortlist is stored only in this browser for ${esc(DATA.gameweek.name)}.</p>
+  </section>`;
+}
+
+function shortlistButton(p, variant = "compact") {
+  const added = inShortlist(p.id);
+  const full = state.shortlist.length >= 6 && !added;
+  const prominent = variant === "table";
+  const label = added ? "✓ Added" : full ? "Shortlist full" : prominent ? "+ Add" : "+";
+  const classes = full
+    ? "cursor-not-allowed border-edge text-slate-600 opacity-50"
+    : added
+      ? "border-teal-400/60 bg-teal-400/15 text-teal-200"
+      : prominent
+        ? "border-teal-300 bg-teal-400 text-slate-950 shadow-[0_0_0_3px_rgba(45,212,191,0.10)] hover:bg-teal-300"
+        : "border-teal-400/50 bg-teal-400/10 text-teal-300 hover:border-teal-300 hover:bg-teal-400/20";
+  return `<button type="button" data-shortlist="${p.id}" aria-pressed="${added}" aria-label="${added ? "Remove" : "Add"} ${esc(p.name)} ${added ? "from" : "to"} shortlist" title="${full ? "Shortlist is full (6 players)" : added ? "Remove from shortlist" : "Add to shortlist"}" ${full ? "disabled" : ""} class="inline-flex min-w-[2.5rem] items-center justify-center whitespace-nowrap rounded-md border px-2.5 py-1.5 text-xs font-extrabold transition-colors ${classes}">${label}${variant === "drawer" ? added ? " · Remove" : " to shortlist" : ""}</button>`;
+}
+
+function shortlistBar() {
+  const players = shortlistPlayers();
+  return `<section class="sticky bottom-3 z-30 mt-6 rounded-xl border border-teal-500/30 bg-[#0d1424]/95 p-3 shadow-2xl backdrop-blur" aria-label="Player shortlist">
+    <div class="flex flex-wrap items-center gap-2"><div class="mr-auto px-2"><div class="text-xs font-bold text-white">Your shortlist <span class="ml-1 text-teal-300">${players.length}/6</span></div><div class="mt-0.5 text-[11px] text-slate-500">${players.length ? players.map((p) => esc(p.name)).join(" · ") : "Add players during Analyse to build a shortlist."}</div></div>
+      ${state.stage === "analyse" ? `<button type="button" data-compare class="rounded-lg bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-teal-300" ${players.length < 2 ? "disabled" : ""}>Compare shortlist${players.length ? ` (${players.length})` : ""} →</button>` : `<button type="button" data-analyse-stage class="rounded-lg border border-teal-400/40 px-3 py-2 text-xs font-bold text-teal-300 hover:bg-teal-400/10">← Analyse players</button>`}
+    </div>
+  </section>`;
+}
 
 const fmt = (v, digits = 1) =>
   v === null || v === undefined || Number.isNaN(v) ? "—" : Number(v).toFixed(digits);
@@ -69,6 +168,7 @@ async function init() {
       '<div class="py-32 text-center text-red-400">Failed to load data.json — regenerate the site first.</div>';
     return;
   }
+  loadShortlist();
   for (const key of Object.keys(SORT_METRICS)) {
     const values = DATA.players.map((p) => metricValue(p, key));
     const { maxHighlight } = SORT_METRICS[key];
@@ -93,6 +193,7 @@ function visiblePlayers() {
         p.name.toLowerCase().includes(q) ||
         p.team.toLowerCase().includes(q));
   }
+  if (state.team !== "ALL") players = players.filter((p) => p.team === state.team);
   const value = (p) => metricValue(p, state.sort);
   players.sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity));
   return players;
@@ -340,6 +441,110 @@ function wireScatter() {
   });
 }
 
+function fixtureKey(f) {
+  return `${f.team_id}-${f.opponent_id}-${f.kickoff}`;
+}
+
+function fixtureWorkspace() {
+  const fixtures = (DATA.fixtures || []).filter((f) => Number.isFinite(f.attack_xg_xa_per_match) && Number.isFinite(f.defence_xg_against_per_match));
+  if (!fixtures.length) {
+    return `<section class="p-8 text-center text-sm text-slate-400">Fixture indicators aren’t available for this gameweek. Run the dataset and predict steps to generate them.</section>`;
+  }
+  const scale = (key) => {
+    const values = fixtures.map((f) => f[key]);
+    const min = Math.min(...values), max = Math.max(...values);
+    const padding = Math.max((max - min) * 0.16, 0.15);
+    const low = Math.max(0, min - padding);
+    let high = max + padding;
+    if (high === low) high = low + 1;
+    return { low, high, mean: values.reduce((a, b) => a + b, 0) / values.length, pct: (v) => (v - low) / (high - low) * 100 };
+  };
+  const x = scale("attack_xg_xa_per_match"), y = scale("defence_xg_against_per_match");
+  // Reserve room for labels at the plot edges instead of clipping them.
+  const position = (f) => `left:${12 + x.pct(f.attack_xg_xa_per_match) * 0.76}%;bottom:${10 + y.pct(f.defence_xg_against_per_match) * 0.78}%`;
+  const guide = (axis, value) => axis === x ? 12 + axis.pct(value) * 0.76 : 10 + axis.pct(value) * 0.78;
+  return `<section id="fixture-workspace" aria-labelledby="fixture-heading">
+    <div class="p-5 sm:p-7 border-b border-edge bg-gradient-to-br from-teal-500/[0.06] to-transparent">
+      <div class="text-[11px] font-bold uppercase tracking-[0.2em] text-teal-400">Explore fixtures</div>
+      <h2 id="fixture-heading" class="mt-2 text-2xl font-black tracking-tight text-white">Where could an opportunity open up?</h2>
+      <p class="mt-2 max-w-3xl text-sm leading-relaxed text-slate-400">Start with the match, not the leaderboard. Each label is one team’s attack against its opponent’s defence. <strong class="text-slate-200">Select a matchup to analyse that team’s players.</strong></p>
+    </div>
+    <div class="p-4 sm:p-6">
+      <div class="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-400">
+        <span><strong class="text-slate-200">Horizontal:</strong> team xG + xA per match, last 5</span>
+        <span><strong class="text-slate-200">Vertical:</strong> opponent xG conceded per match, last 5</span>
+      </div>
+      <div class="mt-3 flex flex-wrap gap-3 text-[11px]" role="group" aria-label="Matchup colour legend">
+        ${[["promising", "More promising", "border-teal-400/60 bg-teal-400/15 text-teal-200"], ["mixed", "Mixed", "border-amber-400/50 bg-amber-400/10 text-amber-200"], ["tough", "Tougher", "border-slate-600 bg-slate-500/10 text-slate-300"]].map(([key, label, classes]) => `<span class="rounded-md border px-2 py-1 ${classes}">${label}</span>`).join("")}
+        <span class="self-center text-slate-500">Colour combines both axes relative to this gameweek’s means; it is a browsing aid, not a points forecast.</span>
+      </div>
+      <div class="relative">
+        <div class="fixture-map" role="group" aria-label="Team attacking creation versus opponent defensive weakness">
+          <svg class="absolute inset-0 h-full w-full pointer-events-none" aria-hidden="true">
+            <line x1="${guide(x, x.mean)}%" y1="0" x2="${guide(x, x.mean)}%" y2="100%" stroke="#475569" stroke-dasharray="5 5" vector-effect="non-scaling-stroke" />
+            <line x1="0" y1="${100 - guide(y, y.mean)}%" x2="100%" y2="${100 - guide(y, y.mean)}%" stroke="#475569" stroke-dasharray="5 5" vector-effect="non-scaling-stroke" />
+          </svg>
+          <span class="fixture-quadrant right-3 top-3">More open matchup</span>
+          ${fixtures.map((f) => `<button type="button" class="fixture-point ${matchupClass(f, x.mean, y.mean)}" data-team="${esc(f.team)}" data-matchup="${esc(fixtureKey(f))}" style="${position(f)}" aria-label="Analyse ${esc(f.team)}: ${esc(`${f.is_home ? "home to" : "away to"} ${f.opponent}`)}, attack ${fmt(f.attack_xg_xa_per_match, 2)}, opponent concedes ${fmt(f.defence_xg_against_per_match, 2)}">
+            ${esc(f.team)} <span class="font-normal text-slate-600">→</span> ${esc(f.opponent)}
+            <span class="fixture-point-detail">${f.is_home ? "H" : "A"} · ${fmt(f.attack_xg_xa_per_match, 1)} / ${fmt(f.defence_xg_against_per_match, 1)}</span>
+          </button>`).join("")}
+        </div>
+        <div class="fixture-axis fixture-axis-x">Attack creates more chances → &nbsp; (league mean ${fmt(x.mean, 2)})</div>
+        <div class="fixture-axis fixture-axis-y">Opponent gives up more chances → &nbsp; (league mean ${fmt(y.mean, 2)})</div>
+      </div>
+      <p class="text-xs leading-relaxed text-slate-500">Both axes are per-match means over up to five completed team matches before kickoff. Dashed guides mark the plotted league means, not hard cutoffs. These descriptive indicators do not change predicted points or rankings.</p>
+    </div>
+    <p class="border-t border-edge px-4 py-3 text-center text-xs text-teal-300 sm:px-6">Choose a coloured matchup → Analyse opens scoped to the attacking team.</p>
+  </section>`;
+}
+
+function matchupClass(f, attackMean, defenceMean) {
+  const attack = f.attack_xg_xa_per_match >= attackMean;
+  const defence = f.defence_xg_against_per_match >= defenceMean;
+  return attack && defence ? "matchup-promising" : attack !== defence ? "matchup-mixed" : "matchup-tough";
+}
+
+function wireFixtures() {
+  document.querySelectorAll("[data-team][data-matchup]").forEach((button) => button.addEventListener("click", () => {
+    state.team = button.dataset.team;
+    state.matchup = button.dataset.matchup;
+    setStage("analyse");
+  }));
+}
+
+function teamFixtures(team) {
+  const player = DATA.players.find((p) => p.team === team);
+  if (!player) return [];
+  return [
+    { name: DATA.gameweek.name, fixture: player.fixture, fixtures: player.fixtures },
+    ...(player.additional_weeks || []),
+  ];
+}
+
+function teamFixtureDetails(week) {
+  const fixtures = week.fixtures || [{ fixture: week.fixture }];
+  return fixtures.map((row) => {
+    const fixture = row.fixture;
+    if (!fixture || fixture.is_blank) return `<span class="block py-1 text-[11px] text-slate-500">no fixture</span>`;
+    return `<span class="flex items-start justify-between gap-3 py-1 text-[11px]"><span><span class="text-slate-300">${esc(fixture.opponent)}</span> <span class="text-slate-500">(${fixture.is_home ? "H" : "A"})</span></span>${fdrBadge(fixture.fdr, false)}</span>`;
+  }).join("");
+}
+
+function teamScopeBanner() {
+  if (state.team === "ALL") return "";
+  const matchup = (DATA.fixtures || []).find((f) => fixtureKey(f) === state.matchup && f.team === state.team);
+  const fixtures = teamFixtures(state.team);
+  return `<section class="mb-4 rounded-xl border border-teal-400/40 bg-teal-400/[0.08] p-4" aria-label="Current team scope">
+    <div class="flex flex-wrap items-center justify-between gap-3"><div><div class="text-[11px] font-bold uppercase tracking-widest text-teal-300">Team scope</div><div class="mt-1 text-lg font-black text-white">Showing ${esc(state.team)} players only</div>
+      <p class="mt-1 text-xs text-teal-100">${matchup ? `From Scope: ${esc(state.team)} ${matchup.is_home ? "vs" : "at"} ${esc(matchup.opponent)} · ` : ""}Change or clear the team using the filter below.</p></div>
+      <button id="clear-scope" type="button" class="rounded-lg border border-teal-300/40 px-3 py-2 text-xs font-bold text-teal-200 hover:bg-teal-300/10">Show all teams</button></div>
+    <div class="mt-4"><div class="text-[11px] font-bold uppercase tracking-wider text-teal-300">Upcoming fixtures & FDR</div>
+      <div class="mt-2 grid gap-2 sm:grid-cols-3">${fixtures.map((week) => `<div class="rounded-lg border border-teal-300/20 bg-pitch/50 p-3"><div class="text-xs font-semibold text-slate-300">${esc(week.name)}</div><div class="mt-1">${teamFixtureDetails(week)}</div></div>`).join("")}</div>
+      <p class="mt-2 text-[11px] text-slate-400">FDR: 1 is easiest, 5 hardest. Official fixture context, not a matchup-model input.</p></div>
+  </section>`;
+}
+
 function bonusView(players, gw) {
   const forecasts = DATA.bonus_forecasts;
   const shown = players.slice(0, 100);
@@ -378,57 +583,24 @@ function bonusView(players, gw) {
   </section>`;
 }
 
-function render() {
-  const gw = DATA.gameweek;
-  const model = DATA.model || {};
-  const players = visiblePlayers();
-  const picks = topPicks();
-
-  const metricBadge = (label, m, key) =>
-    m && m[key] !== undefined
-      ? `<span class="px-2.5 py-1 rounded-md bg-panel border border-edge text-xs text-slate-400">${label} <span class="text-emerald-400 font-semibold">${fmt(m[key], 2)}</span></span>`
-      : "";
-
-  document.getElementById("app").innerHTML = `
-    <header class="pt-6 sm:pt-8 pb-6">
-      <div class="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 class="text-3xl font-black tracking-tight text-white">
-            Better <span class="text-emerald-400">FPL</span>
-          </h1>
-          <p class="text-slate-200 mt-1 text-sm">
-            ${esc(gw.name)} predictions from raw player data — XGBoost + LightGBM ensemble
-          </p>
-        </div>
-        <div class="text-left sm:text-right">
-          <div class="text-sm font-semibold text-emerald-400">${esc(deadlineCountdown(gw.deadline))}</div>
-          <div class="text-xs text-slate-300 mt-1">generated ${esc(new Date(DATA.generated_at).toUTCString())}</div>
-        </div>
-      </div>
-      <div class="flex flex-wrap gap-2 mt-4">
-        ${metricBadge("ensemble MAE", model.blend, "mae")}
-        ${metricBadge("xgboost MAE", model.xgb, "mae")}
-        ${metricBadge("lightgbm MAE", model.lgb, "mae")}
-        ${model.n_rows ? `<span class="px-2.5 py-1 rounded-md bg-panel border border-edge text-xs text-slate-400">trained on <span class="text-slate-200 font-semibold">${model.n_rows.toLocaleString()}</span> player-matches</span>` : ""}
-      </div>
-      ${dataWarnings(gw)}
-    </header>
-
-    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
-      ${picks.map((p) => `
-        <button data-player="${p.id}" class="player-card text-left bg-panel/40 border border-edge rounded-xl p-4 hover:border-emerald-500/50 transition-colors">
-          <div class="flex items-center justify-between mb-2">${posBadge(p.position)}
-            <span class="text-lg font-black text-emerald-400">${fmt(p.expected_points)}</span></div>
-          <div class="font-bold text-white text-sm">${esc(p.name)}</div>
-          <div class="text-xs text-slate-500 mt-0.5">${esc(p.team)} · ${fixtureCell(p)}</div>
-          <div class="text-[11px] text-slate-400 mt-2">xG(5) ${fmt(p.form.xg_last5)} · xA(5) ${fmt(p.form.xa_last5)}</div>
-        </button>`).join("")}
-    </section>
-
+function analysisView(players, gw, picks) {
+  const cards = state.team === "ALL" ? `<section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+      ${picks.map((p) => `<div class="relative"><button type="button" data-player="${p.id}" class="player-card w-full rounded-xl border border-edge bg-panel/40 p-4 text-left hover:border-emerald-500/50">
+        <span class="mb-2 flex items-center justify-between">${posBadge(p.position)}<span class="text-lg font-black text-emerald-400">${fmt(p.expected_points)}</span></span>
+        <span class="block text-sm font-bold text-white">${esc(p.name)}</span><span class="mt-0.5 block text-xs text-slate-500">${esc(p.team)} · ${fixtureCell(p)}</span>
+        <span class="mt-2 block text-[11px] text-slate-400">xG(5) ${fmt(p.form.xg_last5)} · xA(5) ${fmt(p.form.xa_last5)}</span>
+      </button><div class="absolute right-3 top-12">${shortlistButton(p)}</div></div>`).join("")}
+    </section>` : "";
+  return `<div class="mb-4"><div class="text-[11px] font-bold uppercase tracking-[0.2em] text-teal-400">Analyse</div><h2 class="mt-1 text-2xl font-black text-white">Inspect the evidence</h2><p class="mt-1 text-sm text-slate-400">Use the scatter and table to find players, then add a handful to your shortlist.</p></div>
+    ${teamScopeBanner()}${cards}
     <section class="bg-panel/50 border border-edge rounded-xl overflow-hidden">
       <div class="flex flex-col sm:flex-row sm:flex-wrap gap-3 p-4 border-b border-edge items-center">
-        <input id="search" type="search" placeholder="Search player or team…" value="${esc(state.search)}"
-          class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-56 focus:outline-none focus:border-emerald-500/60" />
+        <input id="search" type="search" placeholder="Search player…" value="${esc(state.search)}"
+          class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-48 focus:outline-none focus:border-emerald-500/60" />
+        <select id="team" aria-label="Filter by team" class="bg-pitch border rounded-lg px-3 py-2 text-sm w-full sm:w-auto focus:outline-none focus:border-teal-400 ${state.team === "ALL" ? "border-edge" : "border-teal-400 text-teal-200"}">
+          <option value="ALL">All teams</option>
+          ${[...new Set(DATA.players.map((p) => p.team))].sort().map((team) => `<option value="${esc(team)}" ${state.team === team ? "selected" : ""}>${esc(team)}</option>`).join("")}
+        </select>
         <select id="position" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-auto focus:outline-none focus:border-emerald-500/60">
           ${["ALL", "GKP", "DEF", "MID", "FWD"].map((p) => `<option value="${p}" ${state.position === p ? "selected" : ""}>${p === "ALL" ? "All positions" : p}</option>`).join("")}
         </select>
@@ -463,13 +635,13 @@ function render() {
               ${helpHeader("Own%", "ownership", true)}
               ${helpHeader("Min(3)", "minutes", true)}
               ${helpHeader("Pts(3)", "points", true)}
-              ${helpHeader("xG(5)", "xg", true)}
               ${helpHeader("xGB", "xgb", true)}
               ${helpHeader("LGB", "lgb", true)}
               ${helpHeader("Pred", "predicted", true)}
               ${helpHeader("Component", "component", true)}
               ${helpHeader("3W Avg", "threeWeek", true)}
               ${helpHeader("Expected", "expected", true, true)}
+              <th scope="col" class="px-3 py-3 text-right text-[11px] uppercase tracking-wider text-slate-400">Shortlist</th>
             </tr>
           </thead>
           <tbody>
@@ -486,6 +658,7 @@ function render() {
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">£${fmt(p.price)}m · ${fmt(p.ownership)}% owned</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">Min(3) ${fmt(p.form.minutes_last3_avg, 0)} · Pts(3) ${fmt(p.form.points_last3_avg)} · xG(5) ${fmt(p.form.xg_last5)}</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">XGB ${fmt(p.xgb_points)} · LGB ${fmt(p.lgb_points)} · Pred <span class="text-slate-300">${fmt(p.predicted_points)}</span></div>
+                      <div class="md:hidden mt-2">${shortlistButton(p, "table")}</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">Component ${fmt(p.component_estimate?.total, 2)}</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">3W Avg <span class="text-emerald-300 font-semibold">${fmt(p.three_week_predicted)}</span></div>
                     </div>
@@ -496,52 +669,81 @@ function render() {
                 <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-400">${fmt(p.ownership)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-400">${fmt(p.form.minutes_last3_avg, 0)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-400">${fmt(p.form.points_last3_avg)}</td>
-                <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-400">${fmt(p.form.xg_last5)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-500">${fmt(p.xgb_points)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-500">${fmt(p.lgb_points)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right font-semibold text-slate-200">${fmt(p.predicted_points)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-200">${fmt(p.component_estimate?.total, 2)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right font-semibold text-emerald-300">${fmt(p.three_week_predicted)}</td>
                 <td class="align-top md:align-middle px-2 py-3 sm:px-4 sm:py-2.5 text-right font-black text-emerald-400">${fmt(p.expected_points)}</td>
+                <td class="hidden px-3 py-3 text-right md:table-cell">${shortlistButton(p, "table")}</td>
               </tr>`).join("")}
           </tbody>
         </table>
         ${players.length > 100 ? `<div class="p-3 text-center text-xs text-slate-500">showing top 100 of ${players.length} — narrow with search/filters</div>` : ""}
       </div>`}
-    </section>
+    </section>`;
+}
 
-    <footer class="mt-8 text-xs text-slate-600 leading-relaxed">
+function render() {
+  const gw = DATA.gameweek;
+  const model = DATA.model || {};
+  const players = visiblePlayers();
+  const picks = topPicks();
+  const metricBadge = (label, m, key) => m && m[key] !== undefined
+    ? `<span class="rounded-md border border-edge bg-panel px-2.5 py-1 text-xs text-slate-400">${label} <span class="font-semibold text-emerald-400">${fmt(m[key], 2)}</span></span>` : "";
+  const content = state.stage === "compare" ? comparisonView() : state.stage === "scope"
+    ? `<div class="mb-4"><div class="text-[11px] font-bold uppercase tracking-[0.2em] text-teal-400">Scope</div><h2 class="mt-1 text-2xl font-black text-white">Start with the fixture</h2><p class="mt-1 text-sm text-slate-400">Find a promising matchup before committing to a player.</p></div>${fixtureWorkspace()}`
+    : analysisView(players, gw, picks);
+  document.getElementById("app").innerHTML = `
+    <header class="pb-6 pt-6 sm:pt-8"><div class="flex flex-wrap items-end justify-between gap-4"><div><h1 class="text-3xl font-black tracking-tight text-white">Better <span class="text-emerald-400">FPL</span></h1><p class="mt-1 text-sm text-slate-200">${esc(gw.name)} predictions from raw player data — XGBoost + LightGBM ensemble</p></div><div class="text-left sm:text-right"><div class="text-sm font-semibold text-emerald-400">${esc(deadlineCountdown(gw.deadline))}</div><div class="mt-1 text-xs text-slate-300">generated ${esc(new Date(DATA.generated_at).toUTCString())}</div></div></div>
+      <div class="mt-4 flex flex-wrap gap-2">${metricBadge("ensemble MAE", model.blend, "mae")}${metricBadge("xgboost MAE", model.xgb, "mae")}${metricBadge("lightgbm MAE", model.lgb, "mae")}${model.n_rows ? `<span class="rounded-md border border-edge bg-panel px-2.5 py-1 text-xs text-slate-400">trained on <span class="font-semibold text-slate-200">${model.n_rows.toLocaleString()}</span> player-matches</span>` : ""}</div>${dataWarnings(gw)}</header>
+    <nav class="mb-6 grid grid-cols-3 gap-1 rounded-xl border border-edge bg-panel/70 p-1" aria-label="Team selection workflow">${[["scope", "1 · Scope", "Find promising fixtures"], ["analyse", "2 · Analyse", "Inspect the scatter and player table"], ["compare", "3 · Compare", "Compare shortlist players"]].map(([stage, label, description], index) => `<button id="stage-${stage}" type="button" aria-current="${state.stage === stage ? "step" : "false"}" title="${description}" class="rounded-lg px-2 py-3 text-xs font-bold sm:text-sm ${state.stage === stage ? "bg-teal-400 text-slate-950" : index < ["scope", "analyse", "compare"].indexOf(state.stage) ? "text-teal-300 hover:bg-teal-400/10" : "text-slate-400 hover:text-white"}">${label}</button>`).join("")}</nav>
+    ${content}${shortlistBar()}
+    <footer class="mt-8 text-xs leading-relaxed text-slate-600">
       <p>Predicted points = average of XGBoost and LightGBM models trained on raw per-match player data
       (minutes, xG, xA, BPS, creativity, influence, threat) from the ${model.seasons ? esc(model.seasons.join(", ")) : "recent"} season(s).
       Expected points = predicted × chance of playing. 3W Avg is the mean weekly ensemble prediction over the target and next two gameweeks
       (each week sums all fixtures; blank weeks count as zero). Fixture difficulty ratings (FDR) from the official FPL API.</p>
       <p class="mt-1">Holdout MAE ≈ ${fmt(model.blend?.mae, 2)} pts/player-match. Models are probabilistic — not fantasy advice guarantees. Data: fantasy.premierleague.com.</p>
-    </footer>
-  `;
+    </footer>`;
 
-  document.getElementById("search").addEventListener("input", (e) => { state.search = e.target.value; rerender(); });
-  document.getElementById("position").addEventListener("change", (e) => { state.position = e.target.value; rerender(); });
-  document.getElementById("sort").addEventListener("change", (e) => { state.sort = e.target.value; rerender(); });
-  document.getElementById("hide-unavailable").addEventListener("change", (e) => { state.hideUnavailable = e.target.checked; rerender(); });
-
-  for (const view of ["points", "bonus"]) {
-    document.getElementById(`view-${view}`).addEventListener("click", () => {
-      if (state.view !== view) {
-        state.view = view;
-        rerender();
-      }
-    });
+  for (const stage of ["scope", "analyse", "compare"]) {
+    document.getElementById(`stage-${stage}`).addEventListener("click", () => setStage(stage));
   }
-  wireScatter();
+  document.querySelectorAll("[data-analyse-stage]").forEach((el) => el.addEventListener("click", () => setStage("analyse")));
+  document.querySelectorAll("[data-compare]").forEach((el) => el.addEventListener("click", () => setStage("compare")));
+  document.getElementById("clear-scope")?.addEventListener("click", () => { state.team = "ALL"; state.matchup = null; render(); });
+  document.querySelectorAll("[data-full-player]").forEach((el) => el.addEventListener("click", () => openDrawer(Number(el.dataset.fullPlayer), el)));
+  document.querySelectorAll("[data-shortlist]").forEach((el) => el.addEventListener("click", () => toggleShortlist(Number(el.dataset.shortlist))));
+  if (state.stage === "scope") wireFixtures();
+  if (state.stage === "analyse") {
+    document.getElementById("search").addEventListener("input", (e) => { state.search = e.target.value; rerender(); });
+    document.getElementById("team").addEventListener("change", (e) => { state.team = e.target.value; state.matchup = null; rerender(); });
+    document.getElementById("position").addEventListener("change", (e) => { state.position = e.target.value; rerender(); });
+    document.getElementById("sort").addEventListener("change", (e) => { state.sort = e.target.value; rerender(); });
+    document.getElementById("hide-unavailable").addEventListener("change", (e) => { state.hideUnavailable = e.target.checked; rerender(); });
+    for (const view of ["points", "bonus"]) {
+      document.getElementById(`view-${view}`).addEventListener("click", () => {
+        if (state.view !== view) {
+          state.view = view;
+          rerender();
+        }
+      });
+    }
+    wireScatter();
+  }
   document.querySelectorAll("[data-player]").forEach((el) =>
-    el.addEventListener("click", () => openDrawer(Number(el.dataset.player))));
+    el.addEventListener("click", (event) => {
+      if (event.target.closest("[data-shortlist]")) return;
+      openDrawer(Number(el.dataset.player), el);
+    }));
 }
 
 function rerender() {
   const focus = document.activeElement?.id;
   const caret = document.activeElement?.selectionStart;
   render();
-  if (["search", "position", "sort", "hide-unavailable", "view-points", "view-bonus"].includes(focus)) {
+  if (["search", "team", "position", "sort", "hide-unavailable", "view-points", "view-bonus"].includes(focus)) {
     const el = document.getElementById(focus);
     el.focus();
     if (focus === "search" && caret != null) el.setSelectionRange(caret, caret);
@@ -629,6 +831,7 @@ function openDrawer(id, trigger = null) {
       </div>
       <button id="drawer-close" aria-label="Close player details" class="text-slate-500 hover:text-white text-2xl leading-none">&times;</button>
     </div>
+    <div class="mt-3 flex flex-wrap items-center gap-2">${shortlistButton(p, "drawer")}<button type="button" data-compare class="rounded-md border border-edge px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-teal-400">Compare shortlist (${state.shortlist.length})</button></div>
     ${p.news ? `<div class="mt-3 text-xs bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-lg p-3">At prediction time: ${esc(p.news)}${p.chance_of_playing != null ? ` — ${p.chance_of_playing}% chance of playing` : ""}</div>` : ""}
 
     ${fplReports(p, DATA.gameweek, DATA.fpl_reports)}
@@ -705,9 +908,14 @@ function openDrawer(id, trigger = null) {
   document.getElementById("drawer").classList.remove("hidden");
   const close = document.getElementById("drawer-close");
   close.addEventListener("click", closeDrawer);
+  panel.querySelectorAll("[data-shortlist]").forEach((el) => el.addEventListener("click", () => {
+    toggleShortlist(Number(el.dataset.shortlist));
+    openDrawer(id, drawerTrigger);
+  }));
+  panel.querySelectorAll("[data-compare]").forEach((el) => el.addEventListener("click", () => { closeDrawer(); setStage("compare"); }));
   drawerTrigger = trigger;
   if (trigger) close.focus();
-  document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
+  document.getElementById("drawer-backdrop").onclick = closeDrawer;
 }
 
 function closeDrawer() {
