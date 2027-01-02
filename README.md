@@ -71,8 +71,12 @@ model inputs, availability-adjusted 3-week average expected points and per-fixtu
 prediction breakdowns. The gameweek scatter plot keeps expected points on the
 vertical axis and uses the selected sort metric on the horizontal axis. With the
 default expected-points sort, it compares against the standalone component
-estimate instead; the dashed line marks where the two estimates agree. The
-same filters apply to the [experimental bonus probabilities view](docs/bonus-model.md),
+estimate instead; the dashed line marks where the two estimates agree. The shaded
+box marks the filtered players’ top 5% on both axes by default. Price uses the
+bottom 50% on X, while ownership uses a fixed cutoff of 20% or less. Both keep
+the top 5% on Y. Hovering over a player shows their (X, Y) values.
+The same filters apply to the
+[experimental bonus probabilities view](docs/bonus-model.md),
 which shows the chance of 0–3 bonus points in each fixture without changing rankings.
 
 ## Usage

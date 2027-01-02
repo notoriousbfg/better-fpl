@@ -38,8 +38,8 @@ const SORT_METRICS = {
   three_week_predicted: { label: "3-week average", unit: "pts" },
   predicted_points: { label: "Predicted points", unit: "pts" },
   points_per_million: { label: "Points per £m" },
-  ownership: { label: "Ownership", unit: "%" },
-  price: { label: "Price", unit: "£m" },
+  ownership: { label: "Ownership", unit: "%", maxHighlight: 20 },
+  price: { label: "Price", unit: "£m", lowerPercentile: 50 },
 };
 
 let DATA = null;
@@ -70,7 +70,10 @@ async function init() {
     return;
   }
   for (const key of Object.keys(SORT_METRICS)) {
-    plotScales[key] = scatterScale(DATA.players.map((p) => metricValue(p, key)));
+    const values = DATA.players.map((p) => metricValue(p, key));
+    const { maxHighlight } = SORT_METRICS[key];
+    if (maxHighlight !== undefined) values.push(maxHighlight);
+    plotScales[key] = scatterScale(values);
   }
   render();
 }
@@ -211,10 +214,18 @@ function scatterScale(values) {
   return { min: first * step, max: last * step, pct, ticks };
 }
 
+function percentile(values, fraction) {
+  const sorted = values.sort((a, b) => a - b);
+  const rank = (sorted.length - 1) * fraction;
+  const lower = Math.floor(rank);
+  return sorted[lower] + (sorted[Math.ceil(rank)] - sorted[lower]) * (rank - lower);
+}
+
 function forecastScatter(players, gw) {
   // Keep a meaningful comparison instead of plotting expected points against itself.
   const xKey = state.sort === "expected_points" ? "component_estimate" : state.sort;
-  const { label, unit } = SORT_METRICS[xKey];
+  const { label, unit, lowerPercentile, maxHighlight } = SORT_METRICS[xKey];
+  const lowerIsBetter = lowerPercentile !== undefined || maxHighlight !== undefined;
   const axisLabel = `${label}${unit ? ` (${unit})` : ""}`;
   const value = (p) => metricValue(p, xKey);
   const y = plotScales.expected_points, x = plotScales[xKey];
@@ -223,30 +234,52 @@ function forecastScatter(players, gw) {
   const missing = players.length - points.length;
   const equality = xKey === "component_estimate";
   const lo = Math.max(x.min, y.min), hi = Math.min(x.max, y.max);
+  const xCutoff = maxHighlight ?? (points.length ? percentile(points.map(value), (lowerPercentile ?? 95) / 100) : 0);
+  const yCutoff = points.length ? percentile(points.map((p) => p.expected_points), 0.95) : 0;
+  const xEdge = x.pct(xCutoff), boxHeight = 100 - y.pct(yCutoff);
+  const boxLeft = lowerIsBetter ? 0 : xEdge, boxRight = lowerIsBetter ? xEdge : 100;
+  const boxWidth = boxRight - boxLeft;
+  // A zero cutoff (common for ownership) collapses the box to a boundary line.
+  const highlight = boxWidth > 0 && boxHeight > 0
+    ? `<rect class="scatter-upper-box" x="${boxLeft}" y="0" width="${boxWidth}" height="${boxHeight}" vector-effect="non-scaling-stroke" />`
+    : `<line class="scatter-upper-box" x1="${boxLeft}" y1="0" x2="${boxRight}" y2="${boxHeight}" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke" />`;
+  const inBox = points.filter((p) =>
+    (lowerIsBetter ? value(p) <= xCutoff : value(p) >= xCutoff) && p.expected_points >= yCutoff).length;
+  const boxLabel = maxHighlight !== undefined
+    ? `${label} ≤ ${maxHighlight}${unit} and top 5% expected points`
+    : lowerPercentile ? `Bottom ${lowerPercentile}% ${label.toLowerCase()} and top 5% expected points` : "Top 5% on both axes";
+  const boxHelp = maxHighlight !== undefined
+    ? `The ${label.toLowerCase()} cutoff is fixed at ${maxHighlight}${unit}.`
+    : lowerPercentile
+      ? `The highlight marks values at or below the ${lowerPercentile}th percentile on X and at or above the 95th percentile on Y.`
+      : "The highlight starts at the 95th percentile on each axis.";
   return `<section class="border-b border-edge p-4" aria-labelledby="scatter-heading">
     <h2 id="scatter-heading" class="text-sm font-bold text-white">${esc(gw.name)}: Expected points vs. ${esc(label.toLowerCase())}</h2>
     <p class="mt-1 text-xs text-slate-400">The Sort menu changes the horizontal axis; expected points stay on the vertical axis. ${state.sort === "expected_points" ? "The default compares against the component estimate. " : ""}${equality ? "The dashed line marks equal estimates." : ""}</p>
     ${points.length ? `<div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
       ${Object.entries(PLOT_COLORS).map(([pos, color]) => `<span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full" style="background:${color}"></span>${pos}</span>`).join("")}
       <span>${points.length} plotted${missing ? ` · ${missing} missing a value` : ""}</span>
+      <span class="inline-flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm border border-emerald-400/60 bg-emerald-400/20"></span>${esc(boxLabel)} (${inBox} of ${points.length})</span>
     </div>
     <div class="scatter-frame bg-pitch/60 border border-edge rounded-lg mt-3">
       <div class="scatter-y-title">Expected points (pts)</div>
       <div id="forecast-scatter" class="scatter-plot" role="group" aria-label="Player forecast scatter plot" aria-describedby="scatter-help">
         <svg class="absolute inset-0 h-full w-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <path d="${x.ticks.map(({ at }) => `M${at} 0V100`).join(" ")} ${y.ticks.map(({ at }) => `M0 ${100 - at}H100`).join(" ")}" stroke="#334155" vector-effect="non-scaling-stroke" />
+          ${highlight}
           ${equality ? `<line x1="${x.pct(lo)}" y1="${100 - y.pct(lo)}" x2="${x.pct(hi)}" y2="${100 - y.pct(hi)}" stroke="#94a3b8" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" />` : ""}
         </svg>
         ${x.ticks.map(({ at, label }) => `<span aria-hidden="true" class="scatter-x-tick" style="left:${at}%">${label}</span>`).join("")}
         ${y.ticks.map(({ at, label }) => `<span aria-hidden="true" class="scatter-y-tick" style="bottom:${at}%">${label}</span>`).join("")}
         ${points.map((p, i) => `<button type="button" class="scatter-dot" data-plot-player="${p.id}" tabindex="${i === 0 ? 0 : -1}"
           style="left:${x.pct(value(p))}%;bottom:${y.pct(p.expected_points)}%;color:${PLOT_COLORS[p.position] || "#cbd5e1"}"
+          data-tooltip="${esc(`${p.name} (${fmt(value(p))}, ${fmt(p.expected_points)})`)}"
           aria-label="${esc(`${p.name} (${p.team}, ${p.position}): ${axisLabel} ${fmt(value(p), 2)}, expected points ${fmt(p.expected_points, 2)}`)}"></button>`).join("")}
+        <div class="scatter-tooltip" hidden aria-hidden="true"></div>
       </div>
       <div class="scatter-x-title">${esc(axisLabel)}</div>
     </div>
-    <p id="scatter-help" class="mt-2 text-xs text-slate-400">Hover or focus a dot to see its values. Use arrow keys to move between dots, or select one for player details.</p>
-    <p id="scatter-detail" class="mt-1 min-h-8 text-xs font-semibold text-slate-200"></p>` : `
+    <p id="scatter-help" class="mt-2 text-xs text-slate-400">${boxHelp} Percentiles use the players shown. Hover or focus a dot to see (X, Y). Use arrow keys to move between dots, or select one for player details.</p>` : `
     <p class="mt-3 text-sm text-slate-300">${players.length ? "None of the matching players have both values." : "No players match the current filters."}</p>`}
   </section>`;
 }
@@ -255,20 +288,48 @@ function wireScatter() {
   const plot = document.getElementById("forecast-scatter");
   if (!plot) return;
   const dots = [...plot.querySelectorAll(".scatter-dot")];
-  const detail = document.getElementById("scatter-detail");
-  const show = (dot) => { detail.textContent = dot.getAttribute("aria-label"); };
+  const tooltip = plot.querySelector(".scatter-tooltip");
   let active = 0;
+  let hovered = null, focused = null;
+  const showTooltip = () => {
+    const dot = hovered || focused;
+    tooltip.hidden = !dot;
+    if (!dot) return;
+    tooltip.textContent = dot.dataset.tooltip;
+    const left = Math.max(0, Math.min(dot.offsetLeft - tooltip.offsetWidth / 2, plot.clientWidth - tooltip.offsetWidth));
+    const top = dot.offsetTop - tooltip.offsetHeight - 12;
+    tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${top < 0 ? dot.offsetTop + 12 : top}px`;
+  };
   plot.addEventListener("pointerover", (e) => {
-    if (e.target.matches(".scatter-dot")) show(e.target);
+    if (!e.target.matches(".scatter-dot")) return;
+    hovered = e.target;
+    showTooltip();
+  });
+  plot.addEventListener("pointerout", (e) => {
+    if (e.target !== hovered) return;
+    hovered = null;
+    showTooltip();
   });
   plot.addEventListener("focusin", (e) => {
     if (!e.target.matches(".scatter-dot")) return;
     dots[active].tabIndex = -1;
     active = dots.indexOf(e.target);
     dots[active].tabIndex = 0;
-    show(e.target);
+    focused = e.target;
+    hovered = null;
+    showTooltip();
+  });
+  plot.addEventListener("focusout", () => {
+    focused = null;
+    showTooltip();
   });
   plot.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      hovered = focused = null;
+      showTooltip();
+      return;
+    }
     if (!["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"].includes(e.key)) return;
     const offset = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
     e.preventDefault();
