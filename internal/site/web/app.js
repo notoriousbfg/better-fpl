@@ -6,6 +6,7 @@ const POS_COLORS = {
   MID: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
   FWD: "bg-rose-500/15 text-rose-400 border-rose-500/30",
 };
+const PLOT_COLORS = { GKP: "#fbbf24", DEF: "#38bdf8", MID: "#34d399", FWD: "#fb7185" };
 const FDR_COLORS = {
   1: "bg-emerald-500/20 text-emerald-300",
   2: "bg-lime-500/20 text-lime-300",
@@ -32,6 +33,8 @@ const COLUMN_HELP = {
 };
 
 let DATA = null;
+let forecastScale;
+let drawerTrigger;
 let state = {
   search: "",
   position: "ALL",
@@ -55,6 +58,7 @@ async function init() {
       '<div class="py-32 text-center text-red-400">Failed to load data.json — regenerate the site first.</div>';
     return;
   }
+  forecastScale = scatterScale(DATA.players);
   render();
 }
 
@@ -171,6 +175,90 @@ function topPicks() {
   return ["GKP", "DEF", "MID", "FWD"].filter((pos) => byPos[pos]).map((pos) => byPos[pos]);
 }
 
+function hasForecastPair(p) {
+  return Number.isFinite(p.expected_points) && Number.isFinite(p.component_estimate?.total);
+}
+
+function scatterScale(players) {
+  // Use the same scale on both axes and keep it fixed when filters change.
+  let min = 0, max = 0;
+  for (const p of players.filter(hasForecastPair)) {
+    min = Math.min(min, p.expected_points, p.component_estimate.total);
+    max = Math.max(max, p.expected_points, p.component_estimate.total);
+  }
+  if (min === max) max = 1;
+  const roughStep = (max - min) / 5;
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const step = [1, 2, 5, 10].map((n) => n * magnitude).find((v) => v >= roughStep);
+  return { first: Math.floor(min / step), last: Math.ceil(max / step), step };
+}
+
+function forecastScatter(players, gw) {
+  const points = players.filter(hasForecastPair).sort((a, b) =>
+    a.expected_points - b.expected_points || a.component_estimate.total - b.component_estimate.total || a.id - b.id);
+  const missing = players.length - points.length;
+  const { first, last, step } = forecastScale;
+  const pct = (v) => (v / step - first) / (last - first) * 100;
+  const ticks = Array.from({ length: last - first + 1 }, (_, i) => {
+    const value = (first + i) * step;
+    return { at: pct(value), label: Number(value.toPrecision(6)) };
+  });
+  return `<section class="border-b border-edge p-4" aria-labelledby="scatter-heading">
+    <h2 id="scatter-heading" class="text-sm font-bold text-white">${esc(gw.name)}: Expected points vs. component estimate</h2>
+    <p class="mt-1 text-xs text-slate-400">Compare the availability-adjusted ensemble with the standalone component forecast. The dashed line marks equal estimates.</p>
+    ${points.length ? `<div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
+      ${Object.entries(PLOT_COLORS).map(([pos, color]) => `<span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full" style="background:${color}"></span>${pos}</span>`).join("")}
+      <span>${points.length} plotted${missing ? ` · ${missing} missing a forecast` : ""}</span>
+    </div>
+    <div class="scatter-frame bg-pitch/60 border border-edge rounded-lg mt-3">
+      <div class="scatter-y-title">Component estimate (pts)</div>
+      <div id="forecast-scatter" class="scatter-plot" role="group" aria-label="Player forecast scatter plot" aria-describedby="scatter-help">
+        <svg class="absolute inset-0 h-full w-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          ${ticks.map(({ at }) => `<path d="M${at} 0V100 M0 ${100 - at}H100" stroke="#334155" vector-effect="non-scaling-stroke" />`).join("")}
+          <line x1="0" y1="100" x2="100" y2="0" stroke="#94a3b8" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" />
+        </svg>
+        ${ticks.map(({ at, label }) => `<span aria-hidden="true" class="scatter-x-tick" style="left:${at}%">${label}</span>
+          <span aria-hidden="true" class="scatter-y-tick" style="bottom:${at}%">${label}</span>`).join("")}
+        ${points.map((p, i) => `<button type="button" class="scatter-dot" data-plot-player="${p.id}" tabindex="${i === 0 ? 0 : -1}"
+          style="left:${pct(p.expected_points)}%;bottom:${pct(p.component_estimate.total)}%;color:${PLOT_COLORS[p.position] || "#cbd5e1"}"
+          aria-label="${esc(`${p.name} (${p.team}, ${p.position}): ${fmt(p.expected_points, 2)} expected, ${fmt(p.component_estimate.total, 2)} component points`)}"></button>`).join("")}
+      </div>
+      <div class="scatter-x-title">Expected points (pts)</div>
+    </div>
+    <p id="scatter-help" class="mt-2 text-xs text-slate-400">Hover or focus a dot to see its values. Use arrow keys to move between dots, or select one for player details.</p>
+    <p id="scatter-detail" class="mt-1 min-h-8 text-xs font-semibold text-slate-200"></p>` : `
+    <p class="mt-3 text-sm text-slate-300">${players.length ? "None of the matching players have both forecasts." : "No players match the current filters."}</p>`}
+  </section>`;
+}
+
+function wireScatter() {
+  const plot = document.getElementById("forecast-scatter");
+  if (!plot) return;
+  const dots = [...plot.querySelectorAll(".scatter-dot")];
+  const detail = document.getElementById("scatter-detail");
+  const show = (dot) => { detail.textContent = dot.getAttribute("aria-label"); };
+  let active = 0;
+  plot.addEventListener("pointerover", (e) => {
+    if (e.target.matches(".scatter-dot")) show(e.target);
+  });
+  plot.addEventListener("focusin", (e) => {
+    if (!e.target.matches(".scatter-dot")) return;
+    dots[active].tabIndex = -1;
+    active = dots.indexOf(e.target);
+    dots[active].tabIndex = 0;
+    show(e.target);
+  });
+  plot.addEventListener("keydown", (e) => {
+    if (!["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"].includes(e.key)) return;
+    const offset = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
+    e.preventDefault();
+    dots[(active + offset + dots.length) % dots.length].focus();
+  });
+  plot.addEventListener("click", (e) => {
+    if (e.target.matches(".scatter-dot")) openDrawer(Number(e.target.dataset.plotPlayer), e.target);
+  });
+}
+
 function render() {
   const gw = DATA.gameweek;
   const model = DATA.model || {};
@@ -240,6 +328,8 @@ function render() {
         </label>
         <span class="w-full text-right sm:w-auto sm:ml-auto text-xs text-slate-500">${players.length} players</span>
       </div>
+
+      ${forecastScatter(players, gw)}
 
       <div class="md:hidden px-4 py-2 text-[11px] text-slate-400">Tap a player for full raw stats and model inputs.</div>
 
@@ -315,6 +405,7 @@ function render() {
   document.getElementById("sort").addEventListener("change", (e) => { state.sort = e.target.value; rerender(); });
   document.getElementById("hide-unavailable").addEventListener("change", (e) => { state.hideUnavailable = e.target.checked; rerender(); });
 
+  wireScatter();
   document.querySelectorAll("[data-player]").forEach((el) =>
     el.addEventListener("click", () => openDrawer(Number(el.dataset.player))));
 }
@@ -323,10 +414,10 @@ function rerender() {
   const focus = document.activeElement?.id;
   const caret = document.activeElement?.selectionStart;
   render();
-  if (focus === "search") {
-    const el = document.getElementById("search");
+  if (["search", "position", "sort", "hide-unavailable"].includes(focus)) {
+    const el = document.getElementById(focus);
     el.focus();
-    if (caret !== null && caret !== undefined) el.setSelectionRange(caret, caret);
+    if (focus === "search" && caret != null) el.setSelectionRange(caret, caret);
   }
 }
 
@@ -364,7 +455,7 @@ function componentPanel(c, gw) {
     <p class="mt-2 text-xs text-slate-400">Separate forecast, not used for ranking. Uses recent playing time and fixture context, not the latest injury news or set-piece order. Figures are rounded.</p></section>`;
 }
 
-function openDrawer(id) {
+function openDrawer(id, trigger = null) {
   const p = DATA.players.find((x) => x.id === id);
   if (!p) return;
   const f = p.features || {};
@@ -409,7 +500,7 @@ function openDrawer(id) {
         <div class="flex items-center gap-2 mb-1">${posBadge(p.position)} <span class="text-xs text-slate-500">${esc(p.team)}</span></div>
         <h2 class="text-2xl font-black text-white">${esc(p.name)}</h2>
       </div>
-      <button id="drawer-close" class="text-slate-500 hover:text-white text-2xl leading-none">&times;</button>
+      <button id="drawer-close" aria-label="Close player details" class="text-slate-500 hover:text-white text-2xl leading-none">&times;</button>
     </div>
     ${p.news ? `<div class="mt-3 text-xs bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-lg p-3">At prediction time: ${esc(p.news)}${p.chance_of_playing != null ? ` — ${p.chance_of_playing}% chance of playing` : ""}</div>` : ""}
 
@@ -485,12 +576,17 @@ function openDrawer(id) {
     </div>
   `;
   document.getElementById("drawer").classList.remove("hidden");
-  document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+  const close = document.getElementById("drawer-close");
+  close.addEventListener("click", closeDrawer);
+  drawerTrigger = trigger;
+  if (trigger) close.focus();
   document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
 }
 
 function closeDrawer() {
   document.getElementById("drawer").classList.add("hidden");
+  drawerTrigger?.focus();
+  drawerTrigger = null;
 }
 
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });

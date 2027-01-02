@@ -19,6 +19,49 @@
       background: linear-gradient(rgb(3 7 18 / 65%), rgb(3 7 18 / 84%)),
                   url("goal-collage.webp") center / cover no-repeat;
     }
+    .scatter-frame {
+      position: relative;
+      padding: 1rem 1.25rem 2.75rem 3.75rem;
+      color: #cbd5e1;
+      font-size: 11px;
+    }
+    .scatter-plot {
+      position: relative;
+      height: clamp(13rem, 34vw, 23rem);
+    }
+    .scatter-x-tick, .scatter-y-tick, .scatter-x-title, .scatter-y-title {
+      position: absolute;
+      white-space: nowrap;
+    }
+    .scatter-x-tick { top: calc(100% + 0.35rem); transform: translateX(-50%); }
+    .scatter-y-tick { right: calc(100% + 0.6rem); transform: translateY(50%); }
+    .scatter-x-title { left: 3.75rem; right: 1.25rem; bottom: 0.35rem; text-align: center; }
+    .scatter-y-title {
+      left: 0.4rem;
+      top: calc(50% - 0.875rem);
+      writing-mode: vertical-rl;
+      transform: translateY(-50%) rotate(180deg);
+    }
+    .scatter-dot {
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      transform: translate(-50%, 50%);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      border-radius: 50%;
+    }
+    .scatter-dot::after {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      opacity: 0.75;
+    }
+    .scatter-dot:hover, .scatter-dot:focus-visible { z-index: 1; outline: 2px solid currentColor; }
+    .scatter-dot:hover::after, .scatter-dot:focus-visible::after { opacity: 1; }
     @media (max-width: 767px) and (orientation: portrait) {
       body::before {
         background:
