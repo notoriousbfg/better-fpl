@@ -13,9 +13,11 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"better-fpl/internal/dataset"
 	"better-fpl/internal/fpl"
@@ -41,6 +43,12 @@ func main() {
 
 	var err error
 	switch cmd {
+	case "snapshot":
+		var path string
+		path, err = fpl.NewClient().Capture(*dataDir)
+		if err == nil {
+			fmt.Println(path)
+		}
 	case "scrape":
 		err = runScrape(*dataDir)
 	case "import-historical":
@@ -73,7 +81,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: better-fpl <scrape|import-historical|dataset|predict|site|pipeline> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: better-fpl <snapshot|scrape|import-historical|dataset|predict|site|pipeline> [flags]")
 }
 
 func runScrape(dataDir string) error {
@@ -100,6 +108,29 @@ func runSite(dataDir, outDir string) error {
 	body, err := os.ReadFile(dataDir + "/predictions.json")
 	if err != nil {
 		return fmt.Errorf("reading predictions.json (run the predict command first): %w", err)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return err
+	}
+	var gw struct {
+		ID       int       `json:"id"`
+		Deadline time.Time `json:"deadline"`
+	}
+	if err := json.Unmarshal(payload["gameweek"], &gw); err != nil {
+		return err
+	}
+	reports, err := fpl.LoadReports(dataDir, gw.ID, gw.Deadline)
+	if err != nil {
+		return err
+	}
+	payload["fpl_reports"], err = json.Marshal(reports)
+	if err != nil {
+		return err
+	}
+	body, err = json.Marshal(payload)
+	if err != nil {
+		return err
 	}
 	return site.Generate(outDir, body)
 }

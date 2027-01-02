@@ -233,32 +233,33 @@ func parseSeason(season, source string, mergedBody, teamsBody, playersBody []byt
 
 		row := Row{
 			MatchRow: fpl.MatchRow{
-				Season:          season,
-				Element:         element,
-				Fixture:         fixture,
-				OpponentTeam:    opponent,
-				WasHome:         wasHome,
-				Round:           round,
-				Minutes:         p.intField("minutes", true),
-				GoalsScored:     p.intField("goals_scored", false),
-				Assists:         p.intField("assists", false),
-				CleanSheets:     p.intField("clean_sheets", false),
-				GoalsConceded:   p.intField("goals_conceded", false),
-				OwnGoals:        p.intField("own_goals", false),
-				PenSaved:        p.intField("penalties_saved", false),
-				PenMissed:       p.intField("penalties_missed", false),
-				YellowCards:     p.intField("yellow_cards", false),
-				RedCards:        p.intField("red_cards", false),
-				Saves:           p.intField("saves", false),
-				Bonus:           p.intField("bonus", false),
-				BPS:             p.intField("bps", false),
-				Influence:       fpl.FlexFloat(p.floatField("influence")),
-				Creativity:      fpl.FlexFloat(p.floatField("creativity")),
-				Threat:          fpl.FlexFloat(p.floatField("threat")),
-				ICTIndex:        fpl.FlexFloat(p.floatField("ict_index")),
-				ExpectedGoals:   fpl.FlexFloat(p.floatField("expected_goals")),
-				ExpectedAssists: fpl.FlexFloat(p.floatField("expected_assists")),
-				TotalPoints:     p.intField("total_points", true),
+				Season:                season,
+				Element:               element,
+				Fixture:               fixture,
+				OpponentTeam:          opponent,
+				WasHome:               wasHome,
+				Round:                 round,
+				Minutes:               p.intField("minutes", true),
+				GoalsScored:           p.intField("goals_scored", false),
+				Assists:               p.intField("assists", false),
+				CleanSheets:           p.intField("clean_sheets", false),
+				GoalsConceded:         p.intField("goals_conceded", false),
+				OwnGoals:              p.intField("own_goals", false),
+				PenSaved:              p.intField("penalties_saved", false),
+				PenMissed:             p.intField("penalties_missed", false),
+				YellowCards:           p.intField("yellow_cards", false),
+				RedCards:              p.intField("red_cards", false),
+				Saves:                 p.intField("saves", false),
+				DefensiveContribution: p.optionalInt("defensive_contribution"),
+				Bonus:                 p.intField("bonus", false),
+				BPS:                   p.intField("bps", false),
+				Influence:             fpl.FlexFloat(p.floatField("influence")),
+				Creativity:            fpl.FlexFloat(p.floatField("creativity")),
+				Threat:                fpl.FlexFloat(p.floatField("threat")),
+				ICTIndex:              fpl.FlexFloat(p.floatField("ict_index")),
+				ExpectedGoals:         fpl.FlexFloat(p.floatField("expected_goals")),
+				ExpectedAssists:       fpl.FlexFloat(p.floatField("expected_assists")),
+				TotalPoints:           p.intField("total_points", true),
 			},
 			Name:        name,
 			Team:        teamID,
@@ -365,6 +366,14 @@ func (p *rowParser) intField(name string, required bool) int {
 		p.err = fmt.Errorf("row %d: parsing %s %q: %w", p.row, name, value, err)
 	}
 	return parsed
+}
+
+func (p *rowParser) optionalInt(name string) *int {
+	if p.stringField(name) == "" {
+		return nil
+	}
+	n := p.intField(name, true)
+	return &n
 }
 
 func (p *rowParser) floatField(name string) float64 {

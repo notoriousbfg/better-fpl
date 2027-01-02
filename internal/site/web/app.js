@@ -25,6 +25,7 @@ const COLUMN_HELP = {
   xg: "Total expected goals (xG) across the last five matches. It estimates chance quality and shooting volume, independent of finishing luck.",
   xgb: "XGBoost points for the target gameweek, summed across every fixture in a double gameweek.",
   lgb: "LightGBM points for the target gameweek, summed across every fixture in a double gameweek.",
+  component: "Standalone points forecast for the target gameweek. Open the player to see the scoring breakdown. Separate from the ensemble and its availability adjustment.",
   predicted: "The ensemble prediction for the target gameweek: the XGBoost/LightGBM average for each fixture, summed across all fixtures that week.",
   threeWeek: "Average ensemble predicted points per gameweek across the target and following two. Each week sums all its fixtures and reuses current completed form; blank weeks count as zero in the average.",
   expected: "Predicted points multiplied by the player's chance of playing per fixture, floored at zero and summed for the target gameweek. This drives the default ranking; players below 100% availability are faded. If no probability is published for the target round, availability falls back to FPL player status.",
@@ -73,7 +74,8 @@ function visiblePlayers() {
         p.team.toLowerCase().includes(q));
   }
   const key = state.sort;
-  players.sort((a, b) => (b[key] ?? -1) - (a[key] ?? -1));
+  const value = (p) => key === "component_estimate" ? p.component_estimate?.total : p[key];
+  players.sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity));
   return players;
 }
 
@@ -225,6 +227,7 @@ function render() {
         </select>
         <select id="sort" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-auto focus:outline-none focus:border-emerald-500/60">
           <option value="expected_points" ${state.sort === "expected_points" ? "selected" : ""}>Sort: expected points</option>
+          <option value="component_estimate" ${state.sort === "component_estimate" ? "selected" : ""}>Sort: component estimate</option>
           <option value="three_week_predicted" ${state.sort === "three_week_predicted" ? "selected" : ""}>Sort: 3-week average</option>
           <option value="predicted_points" ${state.sort === "predicted_points" ? "selected" : ""}>Sort: predicted points</option>
           <option value="points_per_million" ${state.sort === "points_per_million" ? "selected" : ""}>Sort: points per £m</option>
@@ -255,6 +258,7 @@ function render() {
               ${helpHeader("xGB", "xgb", true)}
               ${helpHeader("LGB", "lgb", true)}
               ${helpHeader("Pred", "predicted", true)}
+              ${helpHeader("Component", "component", true)}
               ${helpHeader("3W Avg", "threeWeek", true)}
               ${helpHeader("Expected", "expected", true, true)}
             </tr>
@@ -273,6 +277,7 @@ function render() {
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">£${fmt(p.price)}m · ${fmt(p.ownership)}% owned</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">Min(3) ${fmt(p.form.minutes_last3_avg, 0)} · Pts(3) ${fmt(p.form.points_last3_avg)} · xG(5) ${fmt(p.form.xg_last5)}</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">XGB ${fmt(p.xgb_points)} · LGB ${fmt(p.lgb_points)} · Pred <span class="text-slate-300">${fmt(p.predicted_points)}</span></div>
+                      <div class="md:hidden mt-1 text-[11px] text-slate-400">Component ${fmt(p.component_estimate?.total, 2)}</div>
                       <div class="md:hidden mt-1 text-[11px] text-slate-400">3W Avg <span class="text-emerald-300 font-semibold">${fmt(p.three_week_predicted)}</span></div>
                     </div>
                   </div>
@@ -286,6 +291,7 @@ function render() {
                 <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-500">${fmt(p.xgb_points)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-500">${fmt(p.lgb_points)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right font-semibold text-slate-200">${fmt(p.predicted_points)}</td>
+                <td class="hidden md:table-cell px-4 py-2.5 text-right text-slate-200">${fmt(p.component_estimate?.total, 2)}</td>
                 <td class="hidden md:table-cell px-4 py-2.5 text-right font-semibold text-emerald-300">${fmt(p.three_week_predicted)}</td>
                 <td class="align-top md:align-middle px-2 py-3 sm:px-4 sm:py-2.5 text-right font-black text-emerald-400">${fmt(p.expected_points)}</td>
               </tr>`).join("")}
@@ -322,6 +328,40 @@ function rerender() {
     el.focus();
     if (caret !== null && caret !== undefined) el.setSelectionRange(caret, caret);
   }
+}
+
+function fplReports(p, gw, reports) {
+  const latest = reports?.latest, before = reports?.before;
+  const stamp = (s) => esc(String(s).replace('T', ' ').replace(/\.\d+Z$/, 'Z').replace(/Z$/, ' UTC'));
+  const block = (s) => {
+    const item = s.players?.[p.id];
+    if (!item) return 'Player not listed in this capture.';
+    const chance = gw.id === s.current_round ? item.chance_of_playing_this_round : gw.id === s.next_round ? item.chance_of_playing_next_round : null;
+    const rank = (v) => Number.isInteger(v) && v > 0 ? `#${v}` : 'Not listed';
+    let link = '';
+    try {
+      const u = new URL(item.scout_news_link);
+      if (u.protocol === 'https:') link = ` · <a class="underline" href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">News source</a>`;
+    } catch { /* FPL does not always publish a link. */ }
+    const status = {a:'Available', d:'Doubtful', i:'Injured', s:'Suspended', u:'Unavailable', n:'Not available'}[item.status] || item.status || 'Not listed';
+    return `<div class="mt-1">${esc(status)} · GW${esc(gw.id)} chance of playing: ${chance == null ? 'Not published' : `${esc(chance)}%`}</div>
+      <div>${esc(item.news || 'No FPL news note.')}${item.news_added && item.news ? ` · Note dated ${stamp(item.news_added)}` : ''}${link}</div>
+      <div class="mt-1">Penalties: ${rank(item.penalties_order)} · Direct free kicks: ${rank(item.direct_freekicks_order)} · Corners / indirect free kicks: ${rank(item.corners_and_indirect_freekicks_order)}</div>`;
+  };
+  const same = latest && before && latest.captured_at === before.captured_at;
+  return `<section class="mt-4 rounded-lg border border-edge p-3 text-xs text-slate-300"><h3 class="font-bold text-white">FPL reports</h3>
+    <div class="mt-2 font-semibold">Latest capture${latest ? ` · ${stamp(latest.captured_at)}` : ''}</div>${latest ? block(latest) : 'No archived capture available.'}
+    <div class="mt-2 font-semibold">Last capture before the GW${esc(gw.id)} deadline</div>
+    ${same ? 'Same as latest capture.' : before ? `${stamp(before.captured_at)}${block(before)}` : 'No pre-deadline capture available.'}
+    <p class="mt-2 text-slate-400">Orders are listed roles, not guarantees. The rankings use availability at prediction time; these news notes and set-piece ranks are context, not model inputs.</p></section>`;
+}
+
+function componentPanel(c, gw) {
+  if (!c) return '<p class="mt-3 text-xs text-slate-400">Component estimate unavailable for this forecast.</p>';
+  const groups = [['Appearance', c.appearance], ['Attack (goals + assists)', c.attack], ['Defence (clean sheets, concessions + contributions)', c.defence], ['Saves (including penalties)', c.saves], ['Bonus', c.bonus], ['Deductions (cards, own goals + missed penalties)', c.deductions]];
+  return `<section class="mt-3 rounded-lg border border-edge p-3 text-sm"><div class="flex justify-between gap-2"><h3 class="font-semibold text-white">GW${esc(gw)} component estimate</h3><strong class="text-white">${fmt(c.total, 2)} pts</strong></div>
+    <dl class="mt-2 space-y-1">${groups.map(([label, v]) => `<div class="flex justify-between gap-3 text-xs text-slate-300"><dt>${label}</dt><dd class="tabular-nums">${fmt(v, 2)}</dd></div>`).join('')}</dl>
+    <p class="mt-2 text-xs text-slate-400">Separate forecast, not used for ranking. Uses recent playing time and fixture context, not the latest injury news or set-piece order. Figures are rounded.</p></section>`;
 }
 
 function openDrawer(id) {
@@ -371,8 +411,9 @@ function openDrawer(id) {
       </div>
       <button id="drawer-close" class="text-slate-500 hover:text-white text-2xl leading-none">&times;</button>
     </div>
-    ${p.news ? `<div class="mt-3 text-xs bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-lg p-3">${esc(p.news)}${p.chance_of_playing != null ? ` — ${p.chance_of_playing}% chance of playing` : ""}</div>` : ""}
+    ${p.news ? `<div class="mt-3 text-xs bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-lg p-3">At prediction time: ${esc(p.news)}${p.chance_of_playing != null ? ` — ${p.chance_of_playing}% chance of playing` : ""}</div>` : ""}
 
+    ${fplReports(p, DATA.gameweek, DATA.fpl_reports)}
     <div class="grid grid-cols-3 gap-2 mt-5">
       <div class="bg-pitch rounded-lg p-3 text-center border border-edge">
         <div class="text-lg font-black text-emerald-400">${fmt(p.expected_points)}</div>
@@ -388,6 +429,7 @@ function openDrawer(id) {
       </div>
     </div>
 
+    ${componentPanel(p.component_estimate, DATA.gameweek.id)}
     <div class="mt-5 text-sm">
       <div class="text-xs uppercase tracking-wider text-slate-500 mb-2">Target gameweek fixtures</div>
       <div class="bg-pitch rounded-lg p-3 border border-edge">${fixtureDetails(p)}</div>

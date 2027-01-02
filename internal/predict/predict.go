@@ -30,6 +30,7 @@ func (f NFloat) MarshalJSON() ([]byte, error) {
 // Player is one prediction output row for the site. Prediction and
 // ExpectedPoints aggregate every target-gameweek fixture.
 type Player struct {
+	Component *dataset.ComponentEstimate `json:"component_estimate,omitempty"`
 	dataset.PlayerInfo
 	Fixture  *dataset.FixtureInfo `json:"fixture"`
 	Fixtures []FixturePrediction  `json:"fixtures"`
@@ -228,6 +229,7 @@ func Run(dataDir, modelsDir string) (*Output, error) {
 			ppm = pred.Blend / p.Player.Price
 		}
 		out.Players = append(out.Players, Player{
+			Component:          p.Component,
 			PlayerInfo:         p.Player,
 			Fixture:            p.Fixture,
 			Fixtures:           targetFixtures,

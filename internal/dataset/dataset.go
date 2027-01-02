@@ -167,11 +167,12 @@ type PredictWeek struct {
 
 // PredictPlayer is one player's prediction input row.
 type PredictPlayer struct {
-	Player             PlayerInfo       `json:"player"`
-	Fixture            *FixtureInfo     `json:"fixture"`
-	Features           Features         `json:"features"`
-	AdditionalFixtures []PredictFixture `json:"additional_fixtures,omitempty"`
-	AdditionalWeeks    []PredictWeek    `json:"additional_weeks,omitempty"`
+	Component          *ComponentEstimate `json:"component_estimate,omitempty"`
+	Player             PlayerInfo         `json:"player"`
+	Fixture            *FixtureInfo       `json:"fixture"`
+	Features           Features           `json:"features"`
+	AdditionalFixtures []PredictFixture   `json:"additional_fixtures,omitempty"`
+	AdditionalWeeks    []PredictWeek      `json:"additional_weeks,omitempty"`
 }
 
 // Gameweek is the target gameweek for predictions.
@@ -249,6 +250,7 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 		},
 	}
 
+	components := newComponentModel(bs, fixtures, summaries, gw)
 	for _, el := range bs.Elements {
 		s, ok := summaries[el.ID]
 		if !ok {
@@ -297,6 +299,7 @@ func Build(bs *fpl.Bootstrap, fixtures []fpl.Fixture, summaries map[int]*fpl.Sum
 			})
 		}
 		predict.Players = append(predict.Players, PredictPlayer{
+			Component: components.estimate(el, targetFixtures),
 			Player: PlayerInfo{
 				ID:                el.ID,
 				Name:              el.WebName,

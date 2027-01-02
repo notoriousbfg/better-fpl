@@ -92,6 +92,33 @@ training/.venv/bin/pip install -r training/requirements.txt
 
 Or run the whole thing (after training once): `make pipeline`.
 
+### FPL news, availability and set-piece snapshots
+
+`go run . snapshot` makes one fresh request to the official FPL `bootstrap-static` endpoint. A normal `scrape` also archives the bootstrap it fetched. Captures are compressed, append-only files under `data/snapshots/<season-start-year>/`, with the UTC observation time and upcoming GW in the filename. The daily GitHub workflow commits the capture on `main` (requires Actions write access and branch rules allowing the push). For more coverage near a deadline you can run the lightweight snapshot command more often. Do not use file modification times to backfill old captures.
+
+Run `go run . site` after a capture to refresh the player drawers without retraining or reranking. Each drawer shows the latest same-season FPL report and the last capture strictly before the target deadline when that GW was upcoming. If none exists, it says so. Times are observation times, not a claim that the data remained unchanged until the deadline. Availability percentages are tied to FPL’s current/next event flags; missing values and unlisted set-piece ranks remain unknown. News and duty order are display context, not new model inputs.
+
+### Player drawer: component estimate
+
+`make dataset predict site` regenerates the target-gameweek component total and its six signed categories alongside the ensemble prediction. It uses the standalone minutes-band and fixture-adjustment method from the backtest, not the enriched tree candidate. Doubles sum both fixtures; blanks score zero. FPL availability and set-piece ranks are not additional multipliers. Ranking and the three-week forecast still use the existing ensemble.
+
+### Offline component experiment
+
+See [the component backtest](docs/component-backtest.md) for reproduction commands, deadline assumptions and held-out results. The experiment does not change site rankings.
+
+### Auditing component labels (offline)
+
+Run `python3 training/scoring_audit.py data/historical/2025-26.json` for a
+per-position reconciliation of the cached player-fixture outcomes. It reports
+signed component totals, incomplete rows, unexplained points (official minus
+known components), and example residuals. This is a label audit, not a source
+of same-fixture prediction inputs. Test with `python3 -m unittest training.test_scoring_audit`.
+
+In the current caches, all 29,725 rows for 2023–24 and all 27,283 player rows
+for 2024–25 reconcile. Refresh older 2025–26 caches with `go run . import-historical -season 2025-26` to retain `defensive_contribution`. With this field all 29,747 rows reconcile, including 2,834 defensive-contribution points. Missing outcomes are not inferred from the residual. The audit checks normalized caches; it cannot detect optional source fields already defaulted to zero during import.
+
+`python3 training/minutes_forecast.py data/historical/*.json` evaluates an offline three-band minutes forecast against a position-only prior. Pass `--csv /tmp/minutes.csv` to export features keyed by season, round, element and fixture. Both estimates use prior rounds only, freezing the whole target gameweek 24 hours before its first recorded kickoff (a proxy rather than an archived deadline). The player estimate blends the last five available fixture outcomes with two pseudo-observations from the position prior. This is a component benchmark, not a test of total-points improvement.
+
 ## Notes
 
 - Predictions are point estimates with a holdout MAE of roughly a couple of

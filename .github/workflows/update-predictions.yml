@@ -26,6 +26,9 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: write # persist timestamped FPL captures across ephemeral runners
+      pages: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +48,20 @@ jobs:
 
       - name: Scrape FPL API
         run: go run . scrape
+
+      - name: Preserve FPL report snapshot
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        run: |
+          if [ -d data/snapshots ]; then
+            git add -- data/snapshots
+            if ! git diff --cached --quiet; then
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              git commit -m 'Archive FPL report snapshot'
+              git pull --rebase origin main
+              git push origin HEAD:main
+            fi
+          fi
 
       - name: Import historical seasons
         run: make import-historical

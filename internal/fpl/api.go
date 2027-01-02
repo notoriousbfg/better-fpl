@@ -106,32 +106,33 @@ type Fixture struct {
 // MatchRow is one played match for one player. Season is empty for rows from
 // the current-season "history" block (history_past rows carry their season).
 type MatchRow struct {
-	Season          string    `json:"season"`
-	Element         int       `json:"element"`
-	Fixture         int       `json:"fixture"`
-	OpponentTeam    int       `json:"opponent_team"`
-	WasHome         bool      `json:"was_home"`
-	Round           int       `json:"round"`
-	Minutes         int       `json:"minutes"`
-	GoalsScored     int       `json:"goals_scored"`
-	Assists         int       `json:"assists"`
-	CleanSheets     int       `json:"clean_sheets"`
-	GoalsConceded   int       `json:"goals_conceded"`
-	OwnGoals        int       `json:"own_goals"`
-	PenSaved        int       `json:"penalties_saved"`
-	PenMissed       int       `json:"penalties_missed"`
-	YellowCards     int       `json:"yellow_cards"`
-	RedCards        int       `json:"red_cards"`
-	Saves           int       `json:"saves"`
-	Bonus           int       `json:"bonus"`
-	BPS             int       `json:"bps"`
-	Influence       FlexFloat `json:"influence"`
-	Creativity      FlexFloat `json:"creativity"`
-	Threat          FlexFloat `json:"threat"`
-	ICTIndex        FlexFloat `json:"ict_index"`
-	ExpectedGoals   FlexFloat `json:"expected_goals"`
-	ExpectedAssists FlexFloat `json:"expected_assists"`
-	TotalPoints     int       `json:"total_points"`
+	Season                string    `json:"season"`
+	Element               int       `json:"element"`
+	Fixture               int       `json:"fixture"`
+	OpponentTeam          int       `json:"opponent_team"`
+	WasHome               bool      `json:"was_home"`
+	Round                 int       `json:"round"`
+	Minutes               int       `json:"minutes"`
+	GoalsScored           int       `json:"goals_scored"`
+	Assists               int       `json:"assists"`
+	CleanSheets           int       `json:"clean_sheets"`
+	GoalsConceded         int       `json:"goals_conceded"`
+	OwnGoals              int       `json:"own_goals"`
+	PenSaved              int       `json:"penalties_saved"`
+	PenMissed             int       `json:"penalties_missed"`
+	YellowCards           int       `json:"yellow_cards"`
+	RedCards              int       `json:"red_cards"`
+	Saves                 int       `json:"saves"`
+	DefensiveContribution *int      `json:"defensive_contribution,omitempty"`
+	Bonus                 int       `json:"bonus"`
+	BPS                   int       `json:"bps"`
+	Influence             FlexFloat `json:"influence"`
+	Creativity            FlexFloat `json:"creativity"`
+	Threat                FlexFloat `json:"threat"`
+	ICTIndex              FlexFloat `json:"ict_index"`
+	ExpectedGoals         FlexFloat `json:"expected_goals"`
+	ExpectedAssists       FlexFloat `json:"expected_assists"`
+	TotalPoints           int       `json:"total_points"`
 }
 
 type Summary struct {
@@ -194,6 +195,9 @@ func (c *Client) Scrape(dataDir string) error {
 	var bs Bootstrap
 	if err := json.Unmarshal(bootstrapBody, &bs); err != nil {
 		return fmt.Errorf("decoding bootstrap: %w", err)
+	}
+	if _, err := saveSnapshot(dataDir, bootstrapBody, time.Now().UTC()); err != nil {
+		return fmt.Errorf("archiving bootstrap context: %w", err)
 	}
 	if err := writeRaw(dataDir, "bootstrap.json", bootstrapBody); err != nil {
 		return err
