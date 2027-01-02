@@ -68,10 +68,12 @@ shows **3-week average predicted points** (the mean weekly blend over the target
 and following two gameweeks). Double gameweeks are scored fixture by fixture and
 summed into weekly totals. Search, position/sort filters and a detail drawer expose
 model inputs, availability-adjusted 3-week average expected points and per-fixture
-prediction breakdowns. The gameweek scatter plot compares expected points with
-the standalone component estimate for every player with both forecasts who
-matches the search, position and availability filters. The dashed line marks
-where the two estimates agree.
+prediction breakdowns. The gameweek scatter plot keeps expected points on the
+vertical axis and uses the selected sort metric on the horizontal axis. With the
+default expected-points sort, it compares against the standalone component
+estimate instead; the dashed line marks where the two estimates agree. The
+same filters apply to the [experimental bonus probabilities view](docs/bonus-model.md),
+which shows the chance of 0–3 bonus points in each fixture without changing rankings.
 
 ## Usage
 

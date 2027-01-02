@@ -14,11 +14,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"time"
 
+	"better-fpl/internal/bonus"
 	"better-fpl/internal/dataset"
 	"better-fpl/internal/fpl"
 	"better-fpl/internal/historical"
@@ -127,6 +129,22 @@ func runSite(dataDir, outDir string) error {
 	payload["fpl_reports"], err = json.Marshal(reports)
 	if err != nil {
 		return err
+	}
+	// The experimental view is optional; a predictions-only checkout can still build the site.
+	delete(payload, "bonus_forecasts")
+	var generatedAt time.Time
+	var players []bonus.SitePlayer
+	if json.Unmarshal(payload["generated_at"], &generatedAt) == nil && json.Unmarshal(payload["players"], &players) == nil {
+		forecasts, err := bonus.ForecastSite(dataDir, gw.ID, gw.Deadline, generatedAt, players)
+		switch {
+		case err != nil && !errors.Is(err, os.ErrNotExist):
+			fmt.Fprintf(os.Stderr, "site: experimental bonus unavailable: %v\n", err)
+		case len(forecasts) > 0:
+			payload["bonus_forecasts"], err = json.Marshal(forecasts)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	body, err = json.Marshal(payload)
 	if err != nil {

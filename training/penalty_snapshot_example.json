@@ -1,0 +1,27 @@
+{
+  "season": "2026-27",
+  "gameweek": 20,
+  "fixture": 191,
+  "kickoff": "2027-01-05T19:30:00Z",
+  "sides": [
+    {
+      "team": 1,
+      "candidates": [
+        {"player": 12, "position": "MID", "p": 0.80},
+        {"player": 25, "position": "FWD", "p": 0.65},
+        {"player": 15, "position": "MID", "p": 0.60},
+        {"player": 26, "position": "FWD", "p": 0.30}
+      ],
+      "keepers": [{"player": 1, "p": 0.95}, {"player": 2, "p": 0.04}]
+    },
+    {
+      "team": 4,
+      "candidates": [
+        {"player": 106, "position": "FWD", "p": 0.85},
+        {"player": 94, "position": "MID", "p": 0.70},
+        {"player": 97, "position": "MID", "p": 0.05}
+      ],
+      "keepers": [{"player": 82, "p": 0.95}, {"player": 83, "p": 0.04}]
+    }
+  ]
+}

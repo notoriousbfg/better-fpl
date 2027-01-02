@@ -32,14 +32,25 @@ const COLUMN_HELP = {
   expected: "Predicted points multiplied by the player's chance of playing per fixture, floored at zero and summed for the target gameweek. This drives the default ranking; players below 100% availability are faded. If no probability is published for the target round, availability falls back to FPL player status.",
 };
 
+const SORT_METRICS = {
+  expected_points: { label: "Expected points", unit: "pts" },
+  component_estimate: { label: "Component estimate", unit: "pts" },
+  three_week_predicted: { label: "3-week average", unit: "pts" },
+  predicted_points: { label: "Predicted points", unit: "pts" },
+  points_per_million: { label: "Points per £m" },
+  ownership: { label: "Ownership", unit: "%" },
+  price: { label: "Price", unit: "£m" },
+};
+
 let DATA = null;
-let forecastScale;
+const plotScales = {};
 let drawerTrigger;
 let state = {
   search: "",
   position: "ALL",
   sort: "expected_points",
   hideUnavailable: true,
+  view: "points",
 };
 
 const fmt = (v, digits = 1) =>
@@ -58,7 +69,9 @@ async function init() {
       '<div class="py-32 text-center text-red-400">Failed to load data.json — regenerate the site first.</div>';
     return;
   }
-  forecastScale = scatterScale(DATA.players);
+  for (const key of Object.keys(SORT_METRICS)) {
+    plotScales[key] = scatterScale(DATA.players.map((p) => metricValue(p, key)));
+  }
   render();
 }
 
@@ -77,10 +90,13 @@ function visiblePlayers() {
         p.name.toLowerCase().includes(q) ||
         p.team.toLowerCase().includes(q));
   }
-  const key = state.sort;
-  const value = (p) => key === "component_estimate" ? p.component_estimate?.total : p[key];
+  const value = (p) => metricValue(p, state.sort);
   players.sort((a, b) => (value(b) ?? -Infinity) - (value(a) ?? -Infinity));
   return players;
+}
+
+function metricValue(p, key) {
+  return key === "component_estimate" ? p.component_estimate?.total : p[key];
 }
 
 function availability(p) {
@@ -175,59 +191,63 @@ function topPicks() {
   return ["GKP", "DEF", "MID", "FWD"].filter((pos) => byPos[pos]).map((pos) => byPos[pos]);
 }
 
-function hasForecastPair(p) {
-  return Number.isFinite(p.expected_points) && Number.isFinite(p.component_estimate?.total);
-}
-
-function scatterScale(players) {
-  // Use the same scale on both axes and keep it fixed when filters change.
+function scatterScale(values) {
+  // Per-metric domains are computed from the full gameweek, not the filtered set.
   let min = 0, max = 0;
-  for (const p of players.filter(hasForecastPair)) {
-    min = Math.min(min, p.expected_points, p.component_estimate.total);
-    max = Math.max(max, p.expected_points, p.component_estimate.total);
+  for (const v of values.filter(Number.isFinite)) {
+    min = Math.min(min, v);
+    max = Math.max(max, v);
   }
   if (min === max) max = 1;
   const roughStep = (max - min) / 5;
   const magnitude = 10 ** Math.floor(Math.log10(roughStep));
   const step = [1, 2, 5, 10].map((n) => n * magnitude).find((v) => v >= roughStep);
-  return { first: Math.floor(min / step), last: Math.ceil(max / step), step };
-}
-
-function forecastScatter(players, gw) {
-  const points = players.filter(hasForecastPair).sort((a, b) =>
-    a.expected_points - b.expected_points || a.component_estimate.total - b.component_estimate.total || a.id - b.id);
-  const missing = players.length - points.length;
-  const { first, last, step } = forecastScale;
+  const first = Math.floor(min / step), last = Math.ceil(max / step);
   const pct = (v) => (v / step - first) / (last - first) * 100;
   const ticks = Array.from({ length: last - first + 1 }, (_, i) => {
     const value = (first + i) * step;
     return { at: pct(value), label: Number(value.toPrecision(6)) };
   });
+  return { min: first * step, max: last * step, pct, ticks };
+}
+
+function forecastScatter(players, gw) {
+  // Keep a meaningful comparison instead of plotting expected points against itself.
+  const xKey = state.sort === "expected_points" ? "component_estimate" : state.sort;
+  const { label, unit } = SORT_METRICS[xKey];
+  const axisLabel = `${label}${unit ? ` (${unit})` : ""}`;
+  const value = (p) => metricValue(p, xKey);
+  const y = plotScales.expected_points, x = plotScales[xKey];
+  const points = players.filter((p) => Number.isFinite(p.expected_points) && Number.isFinite(value(p)))
+    .sort((a, b) => value(a) - value(b) || a.expected_points - b.expected_points || a.id - b.id);
+  const missing = players.length - points.length;
+  const equality = xKey === "component_estimate";
+  const lo = Math.max(x.min, y.min), hi = Math.min(x.max, y.max);
   return `<section class="border-b border-edge p-4" aria-labelledby="scatter-heading">
-    <h2 id="scatter-heading" class="text-sm font-bold text-white">${esc(gw.name)}: Expected points vs. component estimate</h2>
-    <p class="mt-1 text-xs text-slate-400">Compare the availability-adjusted ensemble with the standalone component forecast. The dashed line marks equal estimates.</p>
+    <h2 id="scatter-heading" class="text-sm font-bold text-white">${esc(gw.name)}: Expected points vs. ${esc(label.toLowerCase())}</h2>
+    <p class="mt-1 text-xs text-slate-400">The Sort menu changes the horizontal axis; expected points stay on the vertical axis. ${state.sort === "expected_points" ? "The default compares against the component estimate. " : ""}${equality ? "The dashed line marks equal estimates." : ""}</p>
     ${points.length ? `<div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
       ${Object.entries(PLOT_COLORS).map(([pos, color]) => `<span class="inline-flex items-center gap-1.5"><span class="h-2 w-2 rounded-full" style="background:${color}"></span>${pos}</span>`).join("")}
-      <span>${points.length} plotted${missing ? ` · ${missing} missing a forecast` : ""}</span>
+      <span>${points.length} plotted${missing ? ` · ${missing} missing a value` : ""}</span>
     </div>
     <div class="scatter-frame bg-pitch/60 border border-edge rounded-lg mt-3">
-      <div class="scatter-y-title">Component estimate (pts)</div>
+      <div class="scatter-y-title">Expected points (pts)</div>
       <div id="forecast-scatter" class="scatter-plot" role="group" aria-label="Player forecast scatter plot" aria-describedby="scatter-help">
         <svg class="absolute inset-0 h-full w-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          ${ticks.map(({ at }) => `<path d="M${at} 0V100 M0 ${100 - at}H100" stroke="#334155" vector-effect="non-scaling-stroke" />`).join("")}
-          <line x1="0" y1="100" x2="100" y2="0" stroke="#94a3b8" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" />
+          <path d="${x.ticks.map(({ at }) => `M${at} 0V100`).join(" ")} ${y.ticks.map(({ at }) => `M0 ${100 - at}H100`).join(" ")}" stroke="#334155" vector-effect="non-scaling-stroke" />
+          ${equality ? `<line x1="${x.pct(lo)}" y1="${100 - y.pct(lo)}" x2="${x.pct(hi)}" y2="${100 - y.pct(hi)}" stroke="#94a3b8" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" />` : ""}
         </svg>
-        ${ticks.map(({ at, label }) => `<span aria-hidden="true" class="scatter-x-tick" style="left:${at}%">${label}</span>
-          <span aria-hidden="true" class="scatter-y-tick" style="bottom:${at}%">${label}</span>`).join("")}
+        ${x.ticks.map(({ at, label }) => `<span aria-hidden="true" class="scatter-x-tick" style="left:${at}%">${label}</span>`).join("")}
+        ${y.ticks.map(({ at, label }) => `<span aria-hidden="true" class="scatter-y-tick" style="bottom:${at}%">${label}</span>`).join("")}
         ${points.map((p, i) => `<button type="button" class="scatter-dot" data-plot-player="${p.id}" tabindex="${i === 0 ? 0 : -1}"
-          style="left:${pct(p.expected_points)}%;bottom:${pct(p.component_estimate.total)}%;color:${PLOT_COLORS[p.position] || "#cbd5e1"}"
-          aria-label="${esc(`${p.name} (${p.team}, ${p.position}): ${fmt(p.expected_points, 2)} expected, ${fmt(p.component_estimate.total, 2)} component points`)}"></button>`).join("")}
+          style="left:${x.pct(value(p))}%;bottom:${y.pct(p.expected_points)}%;color:${PLOT_COLORS[p.position] || "#cbd5e1"}"
+          aria-label="${esc(`${p.name} (${p.team}, ${p.position}): ${axisLabel} ${fmt(value(p), 2)}, expected points ${fmt(p.expected_points, 2)}`)}"></button>`).join("")}
       </div>
-      <div class="scatter-x-title">Expected points (pts)</div>
+      <div class="scatter-x-title">${esc(axisLabel)}</div>
     </div>
     <p id="scatter-help" class="mt-2 text-xs text-slate-400">Hover or focus a dot to see its values. Use arrow keys to move between dots, or select one for player details.</p>
     <p id="scatter-detail" class="mt-1 min-h-8 text-xs font-semibold text-slate-200"></p>` : `
-    <p class="mt-3 text-sm text-slate-300">${players.length ? "None of the matching players have both forecasts." : "No players match the current filters."}</p>`}
+    <p class="mt-3 text-sm text-slate-300">${players.length ? "None of the matching players have both values." : "No players match the current filters."}</p>`}
   </section>`;
 }
 
@@ -257,6 +277,44 @@ function wireScatter() {
   plot.addEventListener("click", (e) => {
     if (e.target.matches(".scatter-dot")) openDrawer(Number(e.target.dataset.plotPlayer), e.target);
   });
+}
+
+function bonusView(players, gw) {
+  const forecasts = DATA.bonus_forecasts;
+  const shown = players.slice(0, 100);
+  const percent = (p) => p > 0 && p < 0.001 ? "<0.1%" : `${fmt(p * 100, 1)}%`;
+  return `<section aria-labelledby="bonus-heading">
+    <div class="p-4">
+      <h2 id="bonus-heading" class="text-sm font-bold text-white">${esc(gw.name)}: Bonus probabilities</h2>
+      <p class="mt-1 text-xs leading-relaxed text-slate-400">Experimental simulation: players from both teams compete for 1–3 FPL bonus points based on simulated BPS. 0 includes not playing. The model uses recent playing time, not the latest injury news. Double gameweeks are shown one fixture at a time. These estimates do not affect rankings.</p>
+    </div>
+    ${!forecasts ? `<p class="px-4 pb-4 text-sm text-slate-300">Bonus forecasts aren’t available for this gameweek.</p>` :
+      !players.length ? `<p class="px-4 pb-4 text-sm text-slate-300">No players match the current filters.</p>` : `
+    <table class="w-full text-xs">
+      <caption class="sr-only">Probability of each bonus points outcome per player and fixture</caption>
+      <thead class="border-y border-edge text-slate-400">
+        <tr>
+          <th scope="col" class="px-2 py-2 text-left sm:px-4">Player / fixture</th>
+          ${[0, 1, 2, 3].map((n) => `<th scope="col" class="px-1 py-2 text-right whitespace-nowrap sm:px-4">${n} pts</th>`).join("")}
+          <th scope="col" class="hidden px-4 py-2 text-right sm:table-cell">Mean bonus</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${shown.map((p) => {
+          const rows = forecasts[p.id] || [null];
+          return rows.map((row) => `<tr class="border-b border-edge/60 hover:bg-white/[0.03]">
+            <th scope="row" class="px-2 py-2 text-left font-normal sm:px-4">
+              <button type="button" data-player="${p.id}" class="text-left font-semibold text-white hover:text-emerald-300">${esc(p.name)}</button>
+              <div class="mt-0.5 text-slate-400">${esc(p.team)} · ${row ? fixtureCell(row) : (p.fixture?.is_blank ? "No fixture" : "Forecast unavailable")}</div>
+            </th>
+            ${row ? row.probability.map((p, n) => `<td class="px-1 py-2 text-right tabular-nums whitespace-nowrap sm:px-4 ${n === 0 ? "text-slate-400" : "text-slate-200"}">${esc(percent(p))}</td>`).join("") : `<td colspan="4" class="px-1 py-2 text-right text-slate-500 sm:px-4">—</td>`}
+            <td class="hidden px-4 py-2 text-right tabular-nums font-semibold text-emerald-300 sm:table-cell">${fmt(row?.expected_bonus, 2)}</td>
+          </tr>`).join("");
+        }).join("")}
+      </tbody>
+    </table>
+    ${players.length > shown.length ? `<p class="p-3 text-center text-xs text-slate-500">Showing ${shown.length} of ${players.length} players — narrow with search or filters.</p>` : ""}`}
+  </section>`;
 }
 
 function render() {
@@ -314,13 +372,7 @@ function render() {
           ${["ALL", "GKP", "DEF", "MID", "FWD"].map((p) => `<option value="${p}" ${state.position === p ? "selected" : ""}>${p === "ALL" ? "All positions" : p}</option>`).join("")}
         </select>
         <select id="sort" class="bg-pitch border border-edge rounded-lg px-3 py-2 text-sm w-full sm:w-auto focus:outline-none focus:border-emerald-500/60">
-          <option value="expected_points" ${state.sort === "expected_points" ? "selected" : ""}>Sort: expected points</option>
-          <option value="component_estimate" ${state.sort === "component_estimate" ? "selected" : ""}>Sort: component estimate</option>
-          <option value="three_week_predicted" ${state.sort === "three_week_predicted" ? "selected" : ""}>Sort: 3-week average</option>
-          <option value="predicted_points" ${state.sort === "predicted_points" ? "selected" : ""}>Sort: predicted points</option>
-          <option value="points_per_million" ${state.sort === "points_per_million" ? "selected" : ""}>Sort: points per £m</option>
-          <option value="ownership" ${state.sort === "ownership" ? "selected" : ""}>Sort: ownership</option>
-          <option value="price" ${state.sort === "price" ? "selected" : ""}>Sort: price</option>
+          ${Object.entries(SORT_METRICS).map(([key, metric]) => `<option value="${key}" ${state.sort === key ? "selected" : ""}>Sort: ${esc(metric.label.toLowerCase())}</option>`).join("")}
         </select>
         <label class="flex w-full sm:w-auto items-center gap-2 text-sm text-slate-400 cursor-pointer select-none">
           <input id="hide-unavailable" type="checkbox" ${state.hideUnavailable ? "checked" : ""} class="accent-emerald-500" />
@@ -329,6 +381,12 @@ function render() {
         <span class="w-full text-right sm:w-auto sm:ml-auto text-xs text-slate-500">${players.length} players</span>
       </div>
 
+      <div class="flex flex-wrap gap-2 border-b border-edge px-4 py-2" role="group" aria-label="Forecast view">
+        ${[["points", "Points"], ["bonus", "Bonus probabilities · Experimental"]].map(([view, label]) => `
+          <button id="view-${view}" type="button" aria-pressed="${state.view === view}" class="rounded-md border px-3 py-1.5 text-xs font-semibold ${state.view === view ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-300" : "border-edge text-slate-400 hover:text-white"}">${label}</button>`).join("")}
+      </div>
+
+      ${state.view === "bonus" ? bonusView(players, gw) : `
       ${forecastScatter(players, gw)}
 
       <div class="md:hidden px-4 py-2 text-[11px] text-slate-400">Tap a player for full raw stats and model inputs.</div>
@@ -388,7 +446,7 @@ function render() {
           </tbody>
         </table>
         ${players.length > 100 ? `<div class="p-3 text-center text-xs text-slate-500">showing top 100 of ${players.length} — narrow with search/filters</div>` : ""}
-      </div>
+      </div>`}
     </section>
 
     <footer class="mt-8 text-xs text-slate-600 leading-relaxed">
@@ -405,6 +463,14 @@ function render() {
   document.getElementById("sort").addEventListener("change", (e) => { state.sort = e.target.value; rerender(); });
   document.getElementById("hide-unavailable").addEventListener("change", (e) => { state.hideUnavailable = e.target.checked; rerender(); });
 
+  for (const view of ["points", "bonus"]) {
+    document.getElementById(`view-${view}`).addEventListener("click", () => {
+      if (state.view !== view) {
+        state.view = view;
+        rerender();
+      }
+    });
+  }
   wireScatter();
   document.querySelectorAll("[data-player]").forEach((el) =>
     el.addEventListener("click", () => openDrawer(Number(el.dataset.player))));
@@ -414,7 +480,7 @@ function rerender() {
   const focus = document.activeElement?.id;
   const caret = document.activeElement?.selectionStart;
   render();
-  if (["search", "position", "sort", "hide-unavailable"].includes(focus)) {
+  if (["search", "position", "sort", "hide-unavailable", "view-points", "view-bonus"].includes(focus)) {
     const el = document.getElementById(focus);
     el.focus();
     if (focus === "search" && caret != null) el.setSelectionRange(caret, caret);

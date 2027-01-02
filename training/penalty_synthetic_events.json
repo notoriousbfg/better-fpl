@@ -1,0 +1,51 @@
+{
+  "schema": "penalty-events-v1",
+  "coverage": "complete_including_zero",
+  "kind": "synthetic",
+  "fixtures": [
+    {
+      "season": "2025-26", "fixture": 901, "gameweek": 1,
+      "inputs_at": "2025-08-15T12:00:00Z", "deadline": "2025-08-15T17:00:00Z",
+      "kickoff": "2025-08-16T14:00:00Z", "results_available_at": "2025-08-16T18:00:00Z",
+      "sides": [
+        {"team": 1, "candidates": [{"player": 11, "position": "MID", "rank": 1}], "keepers": [19], "scenarios": [{"p": 1, "on": [11], "keeper": 19}]},
+        {"team": 2, "candidates": [], "keepers": [29], "scenarios": [{"p": 1, "on": [], "keeper": 29}]}
+      ],
+      "awards": []
+    },
+    {
+      "season": "2025-26", "fixture": 902, "gameweek": 2,
+      "inputs_at": "2025-08-22T12:00:00Z", "deadline": "2025-08-22T17:00:00Z",
+      "kickoff": "2025-08-23T14:00:00Z", "results_available_at": "2025-08-23T18:00:00Z",
+      "sides": [
+        {"team": 1, "candidates": [{"player": 11, "position": "MID", "rank": 1}, {"player": 12, "position": "FWD", "rank": 2}], "keepers": [19],
+         "scenarios": [{"p": 0.6, "on": [11, 12], "keeper": 19}, {"p": 0.3, "on": [12], "keeper": 19}, {"p": 0.1, "on": [], "keeper": 19}]},
+        {"team": 2, "candidates": [], "keepers": [29], "scenarios": [{"p": 0.9, "on": [], "keeper": 29}, {"p": 0.1, "on": [], "keeper": null}]}
+      ],
+      "awards": [
+        {"award": "1", "team": 1, "taker": 11, "taker_position": "MID", "outcome": "goal", "keeper": null},
+        {"award": "2", "team": 1, "taker": 12, "taker_position": "FWD", "outcome": "saved", "keeper": 29}
+      ]
+    },
+    {
+      "season": "2025-26", "fixture": 903, "gameweek": 3,
+      "inputs_at": "2025-08-29T12:00:00Z", "deadline": "2025-08-29T17:00:00Z",
+      "kickoff": "2025-08-30T14:00:00Z", "results_available_at": "2025-08-30T18:00:00Z",
+      "sides": [
+        {"team": 2, "candidates": [], "keepers": [29], "scenarios": [{"p": 1, "on": [], "keeper": 29}]},
+        {"team": 1, "candidates": [{"player": 11, "position": "MID", "rank": 1}], "keepers": [19],
+         "scenarios": [{"p": 0.7, "on": [11], "keeper": 19}, {"p": 0.3, "on": [], "keeper": 19}]}
+      ],
+      "awards": [{"award": "1", "team": 2, "taker": 22, "taker_position": "DEF", "outcome": "miss", "keeper": null}]
+    },
+    {
+      "season": "2025-26", "fixture": 904, "gameweek": 3,
+      "inputs_at": "2025-08-29T12:00:00Z", "deadline": "2025-08-29T17:00:00Z", "kickoff": "2025-09-02T19:00:00Z",
+      "sides": [
+        {"team": 1, "candidates": [{"player": 12, "position": "FWD", "rank": 2}, {"player": 11, "position": "MID", "rank": 1}], "keepers": [19],
+         "scenarios": [{"p": 0.5, "on": [11, 12], "keeper": 19}, {"p": 0.2, "on": [12], "keeper": 19}, {"p": 0.3, "on": [], "keeper": 19}]},
+        {"team": 2, "candidates": [], "keepers": [29], "scenarios": [{"p": 1, "on": [], "keeper": 29}]}
+      ]
+    }
+  ]
+}
